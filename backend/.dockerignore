@@ -4,6 +4,5 @@
 **/*.user
 tests/
 .env
-docker/
 docs/
 *.md

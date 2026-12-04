@@ -1,12 +1,16 @@
-# Local development stack. Credentials below are for local use only;
-# override them with a .env file (see .env.example) if you like.
+# Local development stack for the whole project. Credentials below are for local use only;
+# override them with a .env file next to this one (see .env.example) if you like.
+#
+# Everyone (panel + API + simulator, no .NET or Node needed):
+#   docker compose --profile full up -d --build
+#   -> panel on http://localhost:8080, API + Scalar on http://localhost:5255
 #
 # Backend developers (API from the IDE):
 #   docker compose up -d db mosquitto
 #
-# Everyone else, e.g. the panel developer (no .NET needed):
-#   docker compose --profile full up -d --build
-#   -> API + Scalar on http://localhost:5255, simulator sends data for node1 and node2
+# Frontend developers (Vite dev server with hot reload):
+#   docker compose --profile backend up -d --build   # everything except the panel
+#   cd frontend && npm run dev                        # http://localhost:5173
 
 name: rainharvest
 
@@ -49,9 +53,9 @@ services:
       retries: 20
 
   api:
-    profiles: [full]
+    profiles: [full, backend]
     build:
-      context: .
+      context: ./backend
       dockerfile: src/RainHarvest.Api/Dockerfile
     depends_on:
       db: { condition: service_healthy }
@@ -65,16 +69,17 @@ services:
       Mqtt__Host: mosquitto
       Mqtt__Username: ${MQTT_API_USER:-api}
       Mqtt__Password: ${MQTT_API_PASSWORD:-api-dev}
-      # Extra panel origin, e.g. PANEL_ORIGIN=http://localhost:8081 in .env
+      # Extra panel origin, e.g. PANEL_ORIGIN=http://localhost:8081 in .env.
+      # Not needed for the `web` service below: it proxies the API on its own origin.
       Cors__AllowedOrigins__3: ${PANEL_ORIGIN:-http://localhost:5173}
     ports:
       - "${API_PORT:-5255}:8080" # same URL as `dotnet run`, so the panel config does not change
     restart: unless-stopped
 
   simulator:
-    profiles: [full]
+    profiles: [full, backend]
     build:
-      context: .
+      context: ./backend
       dockerfile: tools/RainHarvest.DeviceSimulator/Dockerfile
     depends_on:
       mosquitto: { condition: service_healthy }
@@ -97,6 +102,21 @@ services:
       - ${SIM_SPEED:-10}
     # Gives devices time to publish "offline" on `docker compose stop`.
     stop_grace_period: 10s
+    restart: unless-stopped
+
+  web:
+    profiles: [full]
+    build:
+      context: ./frontend
+      # Relative URLs: nginx in this container proxies /api and /hubs to the API,
+      # so the browser talks to a single origin and CORS is not involved.
+      args:
+        VITE_API_URL: /api/v1
+        VITE_SIGNALR_URL: /hubs/live
+    depends_on:
+      api: { condition: service_started }
+    ports:
+      - "${WEB_PORT:-8080}:80"
     restart: unless-stopped
 
 volumes:

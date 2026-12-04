@@ -18,7 +18,7 @@ namespace RainHarvest.Api.IntegrationTests.Infrastructure;
 /// </summary>
 public sealed class ApiFixture : IAsyncLifetime
 {
-    // Keep in sync with docker-compose.yml.
+    // Keep in sync with the repository root docker-compose.yml.
     public const string TimescaleImage = "timescale/timescaledb:2.32.1-pg17";
     public const string MosquittoImage = "eclipse-mosquitto:2.0.23";
 

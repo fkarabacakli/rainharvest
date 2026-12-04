@@ -15,5 +15,5 @@ FROM mcr.microsoft.com/dotnet/runtime:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /app .
 USER $APP_UID
-# Arguments come from the compose "command:" (see docker-compose.yml).
+# Arguments come from the compose "command:" (see the repository root docker-compose.yml).
 ENTRYPOINT ["dotnet", "RainHarvest.DeviceSimulator.dll"]

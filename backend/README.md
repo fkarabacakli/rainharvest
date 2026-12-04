@@ -1,49 +1,54 @@
 # RainHarvest Backend
 
-Akıllı yağmur suyu hasat sisteminin backend'i: ESP32 cihazlarından MQTT ile veri alır, saklar, sulama kararlarını verir ve panele REST + SignalR API sunar.
+The backend of the smart rainwater harvesting system: it receives data from ESP32 devices over MQTT, stores it, makes irrigation decisions and serves a REST + SignalR API to the panel.
 
-- Mimari ve kararlar: [PLAN.md](PLAN.md)
-- Cihaz ↔ backend sözleşmesi (firmware için): [docs/mqtt.md](docs/mqtt.md)
-- Canlı veri sözleşmesi (panel için): [docs/realtime.md](docs/realtime.md)
+- Architecture and decisions: [PLAN.md](PLAN.md)
+- Device ↔ backend contract (for firmware): [docs/mqtt.md](docs/mqtt.md)
+- Live data contract (for the panel): [docs/realtime.md](docs/realtime.md)
 
 ---
 
-## Panel geliştiren için: 5 dakikada çalıştır
+## For panel developers: up and running in 5 minutes
 
-Gereken tek şey **Docker** (Docker Desktop ya da Docker Engine + Compose v2). .NET kurmana gerek yok.
+All you need is **Docker** (Docker Desktop, or Docker Engine + Compose v2). You do not need to install .NET.
+
+The `docker-compose.yml` lives in the **repository root** and runs the whole project. All `docker compose` commands below are run from the repository root.
 
 ```bash
 git clone git@github.com:fkarabacakli/rainharvest.git
-cd rainharvest/backend
-docker compose --profile full up -d --build
+cd rainharvest
+docker compose --profile backend up -d --build   # everything except the panel container
+cd frontend && npm run dev                        # panel with hot reload on http://localhost:5173
 ```
 
-İlk seferde imajlar indirilip derlendiği için birkaç dakika sürer. Sonra:
+To run the panel in Docker as well (no Node needed), use `--profile full` instead: the panel is then served on http://localhost:8080. See the [root README](../README.md).
 
-| Ne | Nerede |
+The first run takes a few minutes because images are downloaded and built. Then:
+
+| What | Where |
 |---|---|
-| API dokümantasyonu (Scalar) | http://localhost:5255/scalar/ |
-| OpenAPI (client üretmek için) | http://localhost:5255/openapi/v1.json |
+| API documentation (Scalar) | http://localhost:5255/scalar/ |
+| OpenAPI (for generating a client) | http://localhost:5255/openapi/v1.json |
 | SignalR hub | http://localhost:5255/hubs/live |
-| Sağlık durumu | http://localhost:5255/health |
+| Health check | http://localhost:5255/health |
 
-Dört servis çalışır: **api**, **simulator** (iki sahte cihaz: `node1`, `node2`), **db** (PostgreSQL + TimescaleDB) ve **mosquitto** (MQTT broker). Simülatör 5 saniyede bir veri gönderir ve 10 kat hızlı çalışır: hava ve toprak hızlı değişir, sulama da daha sık olur.
+Four backend services run: **api**, **simulator** (two fake devices: `node1`, `node2`), **db** (PostgreSQL + TimescaleDB) and **mosquitto** (MQTT broker). The simulator sends data every 5 seconds and runs 10× faster than real time: weather and soil change quickly, and irrigation happens more often.
 
-### Giriş bilgileri (yalnızca yerel geliştirme)
+### Login credentials (local development only)
 
-| Kullanıcı | Şifre | Ne görür |
+| User | Password | What they see |
 |---|---|---|
-| `admin` | `admin-dev-password` | Her şeyi; yönetim endpoint'leri dahil |
-| `demo` | `demo-dev-password` | Yalnızca "Demo Ev" mahalindeki `node1` ve `node2` |
+| `admin` | `admin-dev-password` | Everything, including admin endpoints |
+| `demo` | `demo-dev-password` | Only `node1` and `node2` in the "Demo Ev" site |
 
-Scalar'da **Authentication → OAuth2** seçili gelir, alanlar admin ile dolu. **Authorize**'a bas; token otomatik eklenir. Normal kullanıcı görünümünü denemek için alanlara `demo` bilgilerini yaz.
+In Scalar, **Authentication → OAuth2** is preselected and the fields are filled with the admin credentials. Press **Authorize**; the token is added automatically. To try the regular user view, enter the `demo` credentials instead.
 
-### Panelden bağlanma
+### Connecting from the panel
 
-- **Giriş:** `POST /api/v1/auth/token`, form-urlencoded: `grant_type=password&username=…&password=…`. Yanıtta `access_token` (8 saat geçerli) ve `user` var.
-- **İstekler:** `Authorization: Bearer <access_token>` başlığı.
-- **Canlı veri:** SignalR, aşağıdaki bölümde.
-- **CORS:** `http://localhost:5173` (Vite), `:3000` ve `:4200` açık. Başka bir port kullanıyorsan `backend/.env` dosyasına `PANEL_ORIGIN=http://localhost:8081` yazıp `docker compose --profile full up -d` ile yeniden başlat.
+- **Login:** `POST /api/v1/auth/token`, form-urlencoded: `grant_type=password&username=…&password=…`. The response contains `access_token` (valid for 8 hours) and `user`.
+- **Requests:** `Authorization: Bearer <access_token>` header.
+- **Live data:** SignalR, see the section below.
+- **CORS:** `http://localhost:5173` (Vite), `:3000` and `:4200` are allowed. If you use another port, add `PANEL_ORIGIN=http://localhost:8081` to `.env` in the repository root and restart with `docker compose --profile backend up -d`.
 
 ```ts
 const body = new URLSearchParams({ grant_type: "password", username: "demo", password: "demo-dev-password" });
@@ -55,63 +60,63 @@ const devices = await fetch("http://localhost:5255/api/v1/devices", {
 }).then((r) => r.json());
 ```
 
-### Canlı veri (SignalR)
+### Live data (SignalR)
 
-REST ile ekranın **ilk halini** yükle; sonraki değişiklikleri SignalR ile dinle. Sayfayı sürekli yenilemeye ya da her saniye istek atmaya (polling) gerek yok.
+Load the **initial state** of the screen via REST; listen for subsequent changes via SignalR. There is no need to keep reloading the page or to send requests every second (polling).
 
-**Kurulum:**
+**Install:**
 
 ```bash
 npm install @microsoft/signalr
 ```
 
-**Bağlanma** (girişte aldığın `access_token` ile):
+**Connect** (with the `access_token` you got at login):
 
 ```ts
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from "@microsoft/signalr";
 
 const connection = new HubConnectionBuilder()
   .withUrl("http://localhost:5255/hubs/live", {
-    accessTokenFactory: () => accessToken, // /auth/token yanıtındaki access_token
+    accessTokenFactory: () => accessToken, // access_token from the /auth/token response
   })
-  .withAutomaticReconnect() // bağlantı koparsa 0, 2, 10, 30 sn sonra tekrar dener
+  .withAutomaticReconnect() // if the connection drops, retries after 0, 2, 10, 30 s
   .configureLogging(LogLevel.Warning)
   .build();
 
-// Olay adları birebir böyle yazılmalı (büyük-küçük harf önemli).
+// Event names must be spelled exactly like this (case-sensitive).
 connection.on("ReadingReceived", ({ deviceId, reading }) => {
   // reading: { receivedAt, levelPct, soilPct, ph, turbidityNtu, raining, flowLpm, flowTotalL, ... }
 });
-connection.on("DeviceStatusChanged", ({ deviceId, isOnline, at }) => { /* online rozetini güncelle */ });
-connection.on("ActuatorStateChanged", ({ deviceId, pumpOn, valveOpen, irrigating }) => { /* pompa/valf ikonu */ });
-connection.on("CommandUpdated", (command) => { /* command.status: Sent → Accepted → Completed (ya da Rejected/Expired) */ });
-connection.on("AlertRaised", (alert) => { /* bildirim göster: alert.message, alert.severity */ });
-connection.on("AlertResolved", (alert) => { /* uyarıyı listeden kaldır */ });
-connection.on("AlertAcknowledged", (alert) => { /* "görüldü" olarak işaretle */ });
+connection.on("DeviceStatusChanged", ({ deviceId, isOnline, at }) => { /* update the online badge */ });
+connection.on("ActuatorStateChanged", ({ deviceId, pumpOn, valveOpen, irrigating }) => { /* pump/valve icon */ });
+connection.on("CommandUpdated", (command) => { /* command.status: Sent → Accepted → Completed (or Rejected/Expired) */ });
+connection.on("AlertRaised", (alert) => { /* show a notification: alert.message, alert.severity */ });
+connection.on("AlertResolved", (alert) => { /* remove the alert from the list */ });
+connection.on("AlertAcknowledged", (alert) => { /* mark as "seen" */ });
 
-// Kopup geri gelince arada kaçanları tekrar gönderilmez: ekranı REST'ten tazele.
+// Events missed while disconnected are not resent: refresh the screen from REST.
 connection.onreconnected(() => reloadFromRest()); // /devices, /alerts ...
 
 await connection.start();
 ```
 
-**Olaylar:**
+**Events:**
 
-| Olay | Ne zaman gelir | Panelde ne yapılır |
+| Event | When it arrives | What to do in the panel |
 |---|---|---|
-| `ReadingReceived` | Her cihazdan ~5–10 sn'de bir | Grafiğe nokta ekle, kartlardaki değerleri güncelle |
-| `DeviceStatusChanged` | Cihaz bağlandı/koptu | Online/offline rozeti |
-| `ActuatorStateChanged` | Pompa ya da valf durumu değişti | Pompa/valf ikonları, "sulanıyor" göstergesi |
-| `CommandUpdated` | Komut gönderildi ya da durumu değişti | "Sula" butonunun durumu: bekliyor → başladı → bitti/reddedildi |
-| `AlertRaised` | Yeni uyarı | Bildirim/toast |
-| `AlertResolved` | Uyarının sebebi düzeldi | Uyarıyı aktif listeden kaldır |
-| `AlertAcknowledged` | Biri uyarıyı onayladı | "Görüldü" işareti |
+| `ReadingReceived` | Every ~5–10 s from each device | Add a point to the chart, update the values on the cards |
+| `DeviceStatusChanged` | A device connected/disconnected | Online/offline badge |
+| `ActuatorStateChanged` | Pump or valve state changed | Pump/valve icons, "irrigating" indicator |
+| `CommandUpdated` | A command was sent or its status changed | State of the "Irrigate" button: pending → started → done/rejected |
+| `AlertRaised` | New alert | Notification/toast |
+| `AlertResolved` | The cause of the alert went away | Remove the alert from the active list |
+| `AlertAcknowledged` | Someone acknowledged the alert | "Seen" marker |
 
-Payload'lar REST yanıtlarıyla aynı şekilde: `CommandUpdated` = `GET .../commands/{id}` yanıtı, `Alert*` = `GET /alerts` öğesi. Alan isimleri camelCase, enum'lar metin (`"Accepted"`, `"WaterQualityBad"`). Ayrıntılı sözleşme: [docs/realtime.md](docs/realtime.md).
+Payloads have the same shape as the REST responses: `CommandUpdated` = the `GET .../commands/{id}` response, `Alert*` = an item of `GET /alerts`. Field names are camelCase, enums are strings (`"Accepted"`, `"WaterQualityBad"`). Detailed contract: [docs/realtime.md](docs/realtime.md).
 
-**Kim neyi alır:** Sunucu, kullanıcıya yalnızca üyesi olduğu mahallerin cihazlarının olaylarını gönderir; `admin` hepsini alır. Panelde ayrıca filtrelemen gerekmez. Tek bir cihazın sayfasındaysan olayları `deviceId`'ye göre süz.
+**Who receives what:** The server sends a user only the events of devices in the sites they are a member of; `admin` receives everything. You do not need to filter in the panel. If you are on a single device's page, filter events by `deviceId`.
 
-**Örnek: "Sula" butonu**
+**Example: the "Irrigate" button**
 
 ```ts
 const res = await fetch(`http://localhost:5255/api/v1/devices/${deviceId}/commands`, {
@@ -119,30 +124,30 @@ const res = await fetch(`http://localhost:5255/api/v1/devices/${deviceId}/comman
   headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
   body: JSON.stringify({ action: "irrigate", durationS: 60 }),
 });
-// 202: komut gönderildi. 409: cihaz offline. 400: geçersiz istek.
+// 202: command sent. 409: device offline. 400: invalid request.
 const command = await res.json(); // command.id, command.status === "Sent"
-// Sonucu CommandUpdated olaylarından takip et (command.id ile eşleştir):
-// Accepted → sulama başladı, Completed → bitti, Rejected → command.statusReason (ör. "water_quality")
+// Track the result through CommandUpdated events (match on command.id):
+// Accepted → irrigation started, Completed → finished, Rejected → command.statusReason (e.g. "water_quality")
 ```
 
-**Denemek için:**
+**To try it out:**
 
-1. Paneli `demo` kullanıcısıyla aç ve bağlan: `ReadingReceived` olayları birkaç saniyede bir gelmeye başlar.
-2. `backend/.env` içine `SIM_SCENARIO=drought` yaz, `docker compose --profile full up -d simulator` çalıştır: kısa süre sonra backend otomatik sular. `CommandUpdated` ve `ActuatorStateChanged` olayları gelir.
-3. `SIM_SCENARIO=bad-water` ile `AlertRaised` (`WaterQualityBad`) gelir; `normal`'e dönünce `AlertResolved` gelir.
-4. Scalar'dan bir komut gönder (`POST /devices/node1/commands`): panelde aynı anda görünür.
+1. Open the panel as the `demo` user and connect: `ReadingReceived` events start arriving every few seconds.
+2. Put `SIM_SCENARIO=drought` in `.env` in the repository root and run `docker compose up -d simulator`: shortly after, the backend irrigates automatically. `CommandUpdated` and `ActuatorStateChanged` events arrive.
+3. With `SIM_SCENARIO=bad-water`, `AlertRaised` (`WaterQualityBad`) arrives; switching back to `normal` brings `AlertResolved`.
+4. Send a command from Scalar (`POST /devices/node1/commands`): it shows up in the panel at the same time.
 
-**Dikkat:**
+**Watch out:**
 
-- **Token süresi 8 saat.** Token yalnızca bağlanırken kontrol edilir; açık bağlantı süre dolsa da devam eder. Ama bağlantı koptuğunda yeniden bağlanma eski token ile 401 alır. Bu yüzden `accessTokenFactory` her çağrıldığında **güncel** token'ı döndürmeli (süresi dolduysa önce yenisini al).
-- **Yeni mahale eklenen kullanıcı**, yeni mahalin olaylarını ancak **yeniden bağlanınca** almaya başlar.
-- **CORS hatası** alırsan panelin adresi izinli listede değildir (yukarıdaki `PANEL_ORIGIN`).
-- **Bağlantı ayrıntıları:** Kütüphane önce `POST /hubs/live/negotiate` yapar, sonra WebSocket'e geçer. Token URL'de `?access_token=` olarak gider; bu yalnızca `/hubs` için kabul edilir, REST isteklerinde başlık kullan.
-- **Tarayıcıda kontrol:** DevTools → Network → **WS** sekmesinde `hubs/live` bağlantısını ve gelen mesajları görebilirsin.
+- **Tokens last 8 hours.** The token is only checked when connecting; an open connection keeps running after it expires. But when the connection drops, reconnecting with the old token gets a 401. So `accessTokenFactory` must return the **current** token every time it is called (get a new one first if it has expired).
+- **A user added to a new site** only starts receiving that site's events **after reconnecting**.
+- **If you get a CORS error,** the panel's address is not on the allowed list (see `PANEL_ORIGIN` above).
+- **Connection details:** The library first calls `POST /hubs/live/negotiate`, then switches to WebSocket. The token is sent in the URL as `?access_token=`; this is accepted only for `/hubs`, so use the header for REST requests.
+- **Checking in the browser:** In DevTools → Network → **WS** you can see the `hubs/live` connection and incoming messages.
 
-### Senaryo değiştirmek
+### Changing the scenario
 
-Simülatörün davranışı `backend/.env` dosyasıyla değişir (örnek: [.env.example](.env.example)):
+The simulator's behavior is controlled by the `.env` file in the repository root (example: [.env.example](../.env.example)):
 
 ```bash
 SIM_SCENARIO=drought        # normal | rain | drought | bad-water | flaky
@@ -150,46 +155,49 @@ SIM_DEVICES=node1,node2
 ```
 
 ```bash
-docker compose --profile full up -d simulator
+docker compose up -d simulator
 ```
 
-| Senaryo | Panelde görmen gereken |
+| Scenario | What you should see in the panel |
 |---|---|
-| `normal` | Ara ara yağmur, depo dolar, toprak yavaş kurur |
-| `rain` | Sürekli yağmur, sulama yok |
-| `drought` | Toprak hızla kurur → backend otomatik sular (`CommandUpdated`, `ActuatorStateChanged`) |
-| `bad-water` | pH ~5.2, bulanıklık ~60 → `WaterQualityBad` uyarısı, sulama engellenir |
-| `flaky` | Cihaz ~45 sn'de bir kopar → `DeviceOffline` uyarısı açılır, dönünce kapanır |
+| `normal` | Occasional rain, the tank fills, the soil dries slowly |
+| `rain` | Constant rain, no irrigation |
+| `drought` | The soil dries quickly → the backend irrigates automatically (`CommandUpdated`, `ActuatorStateChanged`) |
+| `bad-water` | pH ~5.2, turbidity ~60 → `WaterQualityBad` alert, irrigation is blocked |
+| `flaky` | The device disconnects every ~45 s → a `DeviceOffline` alert opens and closes when it comes back |
 
-### Sık kullanılan komutlar
+### Common commands
 
 ```bash
-docker compose --profile full ps                # ne çalışıyor
-docker compose --profile full logs -f api       # API logları
-docker compose --profile full logs -f simulator # cihazların gönderdikleri
-docker compose --profile full stop              # durdur (veri kalır)
-docker compose --profile full down -v           # her şeyi sil, sıfırdan başla
-docker compose --profile full up -d --build     # backend kodu güncellendiyse (git pull sonrası)
+docker compose --profile full ps                # what is running
+docker compose --profile full logs -f api       # API logs
+docker compose --profile full logs -f simulator # what the devices are sending
+docker compose --profile full stop              # stop (data is kept)
+docker compose --profile full down -v           # delete everything, start from scratch
+docker compose --profile full up -d --build     # if the backend code changed (after git pull)
 ```
 
-### Sorun giderme
+### Troubleshooting
 
-- **`port is already allocated` (5255, 5432 ya da 1883):** O portu başka bir şey kullanıyor; muhtemelen `dotnet run` ile çalışan bir API ya da yerel bir PostgreSQL. Onu kapat ya da `.env` içinde `API_PORT=5256` gibi başka bir port seç.
-- **Tarayıcıda CORS hatası:** Panelin adresi izinli listede değil. Yukarıdaki `PANEL_ORIGIN` ayarına bak.
-- **`demo` kullanıcısı hiçbir cihaz görmüyor:** Simülatör çalışmıyor olabilir (`docker compose --profile full ps`). Cihazlar ilk telemetriyle online olur.
-- **Eski veriden kurtulmak istiyorum:** `docker compose --profile full down -v`.
+- **`port is already allocated` (5255, 5432 or 1883):** Something else is using that port; probably an API started with `dotnet run` or a local PostgreSQL. Stop it, or pick another port in `.env`, e.g. `API_PORT=5256`.
+- **CORS error in the browser:** The panel's address is not on the allowed list. See the `PANEL_ORIGIN` setting above.
+- **The `demo` user sees no devices:** The simulator may not be running (`docker compose --profile full ps`). Devices go online with their first telemetry.
+- **I want to get rid of old data:** `docker compose --profile full down -v`.
 
 ---
 
-## Backend geliştiren için
+## For backend developers
 
-Gereken: .NET 10 SDK ve Docker.
+Requirements: .NET 10 SDK and Docker.
 
 ```bash
-docker compose up -d db mosquitto                     # yalnızca altyapı
+# from the repository root
+docker compose up -d db mosquitto                     # infrastructure only
+
+# from backend/
 dotnet run --project src/RainHarvest.Api              # http://localhost:5255/scalar
 dotnet run --project tools/RainHarvest.DeviceSimulator -- --devices node1 --scenario drought --speed 30
-dotnet test                                           # entegrasyon testleri Docker ister (Testcontainers)
+dotnet test                                           # integration tests require Docker (Testcontainers)
 ```
 
-Proje yapısı, kilometre taşları ve tasarım kararları [PLAN.md](PLAN.md)'de.
+Project structure, milestones and design decisions are in [PLAN.md](PLAN.md).

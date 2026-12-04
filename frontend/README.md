@@ -77,16 +77,21 @@ cd rainharvest
 
 ### 2. Start the backend
 
+The `docker-compose.yml` is in the repository root. Run this from the repository root:
+
 ```bash
-cd backend
-docker compose --profile full up -d --build
+docker compose --profile backend up -d --build
 ```
+
+The `backend` profile starts everything except the panel container (API, simulator, database and MQTT broker), so the Vite dev server below can run on port 5173.
 
 Check the backend services:
 
 ```bash
-docker compose --profile full ps
+docker compose --profile backend ps
 ```
+
+To run the panel in Docker as well, without Node, use `docker compose --profile full up -d --build` instead and open http://localhost:8080. In that case, skip the steps below.
 
 ### 3. Install frontend dependencies
 
@@ -171,7 +176,10 @@ frontend/
 │   ├── types/
 │   ├── App.tsx
 │   └── main.tsx
+├── .dockerignore
 ├── .env.example
+├── Dockerfile
+├── nginx.conf
 ├── package.json
 ├── package-lock.json
 ├── vite.config.ts
@@ -258,6 +266,14 @@ Production files are generated in the `dist/` directory.
 Page-level lazy loading is used to reduce the initial JavaScript bundle.
 
 Production hosting requires appropriate HTTPS, CORS, and client-side routing configuration.
+
+## Docker Image
+
+The `Dockerfile` builds the panel with Node and serves `dist/` with nginx. It is used by the `web` service in the root `docker-compose.yml` (`--profile full`, http://localhost:8080).
+
+- `nginx.conf` proxies `/api` and `/hubs` (including the SignalR WebSocket) to the API container, so the panel and the API share one origin and no CORS configuration is needed.
+- Unknown paths fall back to `index.html`, so client-side routes such as `/devices/node1` work on reload.
+- `VITE_API_URL` and `VITE_SIGNALR_URL` are passed as build arguments and default to `/api/v1` and `/hubs/live`. Local `.env*` files are not copied into the image.
 
 ## Development and Testing
 

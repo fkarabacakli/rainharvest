@@ -1,0 +1,4 @@
+# Local overrides for docker-compose.yml (see .env.example)
+.env
+
+.DS_Store

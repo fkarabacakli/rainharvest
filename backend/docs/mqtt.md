@@ -1,44 +1,44 @@
-# MQTT Sözleşmesi
+# MQTT Contract
 
-> Firmware (ESP32), backend ve simülatör arasındaki sözleşme.
-> Kod karşılıkları `src/RainHarvest.Contracts` projesinde; JSON örnekleri birim testlerle sabitlenmiş durumda (`TelemetryPayloadJsonTests`).
-> Durum: tüm topic'ler **kesin** (`telemetry`, `status`: M1; `cmd`, `state`, `config`: M3).
+> The contract between the firmware (ESP32), the backend and the simulator.
+> The code counterparts live in the `src/RainHarvest.Contracts` project; the JSON examples are pinned by unit tests (`TelemetryPayloadJsonTests`).
+> Status: all topics are **final** (`telemetry`, `status`: M1; `cmd`, `state`, `config`: M3).
 
-## Bağlantı
+## Connection
 
-| Ayar | Değer |
+| Setting | Value |
 |---|---|
-| Broker | Geliştirme: yerel Mosquitto `localhost:1883` (TLS yok). Demo: HiveMQ Cloud `:8883` (TLS) |
-| Kimlik | Kullanıcı adı ve şifre zorunlu, anonim bağlantı kapalı |
-| Client ID | Her cihaz için benzersiz, öneri: `esp32-<deviceId>`. Aynı ID ile bağlanan ikinci istemci ilkini düşürür |
-| Keep-alive | 15 sn önerilir |
+| Broker | Development: local Mosquitto `localhost:1883` (no TLS). Demo: HiveMQ Cloud `:8883` (TLS) |
+| Credentials | Username and password required; anonymous connections are disabled |
+| Client ID | Unique per device, suggested: `esp32-<deviceId>`. A second client connecting with the same ID kicks the first one off |
+| Keep-alive | 15 s recommended |
 | Clean session | `true` |
 | **Last Will** | Topic `rainwater/<deviceId>/status`, payload `offline`, **retain = true**, QoS 1 |
 
-Bağlandıktan hemen sonra cihaz `rainwater/<deviceId>/status` topic'ine `online` yayınlamalı (retain = true, QoS 1).
+Right after connecting, the device must publish `online` to `rainwater/<deviceId>/status` (retain = true, QoS 1).
 
-## Cihaz kimliği
+## Device identity
 
-`<deviceId>` yalnızca harf, rakam, `-` ve `_` içerebilir, en fazla 64 karakter (ör. `node1`, `rh-a1b2c3d4e5f6`). Backend bu kurala uymayan topic'lerden gelen mesajları atlar.
+`<deviceId>` may contain only letters, digits, `-` and `_`, at most 64 characters (e.g. `node1`, `rh-a1b2c3d4e5f6`). The backend ignores messages from topics that do not follow this rule.
 
-- **Her cihazın id'si benzersiz ve sabittir.** Ya fabrikada firmware'e yüklenir ya da ESP32'nin MAC adresinden türetilir (ör. `rh-` + MAC'in küçük harfli hex hali). id kutunun üzerine yazılır.
-- **Tak-çalıştır:** Admin cihazı ilk bağlantıdan önce id'siyle ve mahaliyle kaydeder. Cihaz ilk mesajını gönderdiğinde doğrudan kullanıcının mahalinde görünür.
-- Önceden kaydedilmemiş bir cihaz ilk mesajında mahalsiz olarak otomatik kaydedilir ve yalnızca Admin görür.
-- **Güvenlik (kapsam dışı, gerekirse sonradan):** Şu an tüm cihazlar ortak MQTT hesabı kullanır. Her cihaza id'siyle birlikte kendine özel bir MQTT şifresi yüklenir. MQTT kullanıcı adı cihaz id'si olur ve broker ACL'i cihazın yalnızca `rainwater/<kendi id'si>/#` topic'ine yazmasına izin verir. Böylece id taklit edilemez.
+- **Every device's id is unique and fixed.** It is either flashed into the firmware at the factory or derived from the ESP32's MAC address (e.g. `rh-` + the MAC in lowercase hex). The id is written on the box.
+- **Plug and play:** An Admin registers the device with its id and site before its first connection. When the device sends its first message, it appears directly in the user's site.
+- A device that was not pre-registered is registered automatically on its first message without a site, and only Admins can see it.
+- **Security (out of scope, can be added later if needed):** Currently all devices share one MQTT account. The fix: each device gets its own MQTT password along with its id. The MQTT username becomes the device id, and the broker ACL allows the device to write only to `rainwater/<its own id>/#`. That way ids cannot be spoofed.
 
-## Topic'ler
+## Topics
 
-| Topic | Yön | QoS | Retain | Gövde | Durum |
+| Topic | Direction | QoS | Retain | Body | Status |
 |---|---|---|---|---|---|
-| `rainwater/<id>/telemetry` | cihaz → | 0 veya 1 | hayır | JSON, aşağıda | kesin |
-| `rainwater/<id>/status` | cihaz → | 1 | **evet** | düz metin: `online` / `offline` | kesin |
-| `rainwater/<id>/state` | cihaz → | 1 | evet | JSON, aşağıda | kesin |
-| `rainwater/<id>/cmd` | → cihaz | 1 | hayır | JSON, aşağıda | kesin |
-| `rainwater/<id>/config` | → cihaz | 1 | evet | JSON, aşağıda | kesin |
+| `rainwater/<id>/telemetry` | device → | 0 or 1 | no | JSON, below | final |
+| `rainwater/<id>/status` | device → | 1 | **yes** | plain text: `online` / `offline` | final |
+| `rainwater/<id>/state` | device → | 1 | yes | JSON, below | final |
+| `rainwater/<id>/cmd` | → device | 1 | no | JSON, below | final |
+| `rainwater/<id>/config` | → device | 1 | yes | JSON, below | final |
 
 ## `telemetry`
 
-10 saniyede bir. JSON alan adları **camelCase**. Bilinmeyen alanlar yok sayılır, yani sözleşmeyi bozmadan alan eklenebilir.
+Every 10 seconds. JSON field names are **camelCase**. Unknown fields are ignored, so fields can be added without breaking the contract.
 
 ```json
 {
@@ -56,88 +56,88 @@ Bağlandıktan hemen sonra cihaz `rainwater/<deviceId>/status` topic'ine `online
 }
 ```
 
-| Alan | Tip | Zorunlu | Geçerli aralık | Açıklama |
+| Field | Type | Required | Valid range | Description |
 |---|---|---|---|---|
-| `levelPct` | sayı | evet | 0–100 | Depo doluluk oranı, % |
-| `levelCm` | sayı | evet | 0–1000 | Su yüksekliği, cm |
-| `turbidityNtu` | sayı | evet | 0–5000 | Bulanıklık, NTU |
-| `ph` | sayı | evet | 0–14 | pH |
-| `raining` | bool | evet | | Yağmur sensörü ıslak mı |
-| `soilPct` | sayı | evet | 0–100 | Toprak nemi, % |
-| `flowLpm` | sayı | evet | 0–100 | Anlık çıkış debisi, L/dk |
-| `flowTotalL` | sayı | evet | 0–1 000 000 | Cihaz açıldığından beri toplam çıkış, L |
-| `rssi` | tam sayı | evet | −127–0 | Wi-Fi sinyali, dBm |
-| `ts` | tam sayı | hayır | | Cihaz saati, Unix saniye. NTP senkronize değilse (2024 öncesi) yok sayılır |
-| `waterTempC` | sayı | hayır | −20–80 | DS18B20 su sıcaklığı, °C |
+| `levelPct` | number | yes | 0–100 | Tank fill level, % |
+| `levelCm` | number | yes | 0–1000 | Water height, cm |
+| `turbidityNtu` | number | yes | 0–5000 | Turbidity, NTU |
+| `ph` | number | yes | 0–14 | pH |
+| `raining` | bool | yes | | Whether the rain sensor is wet |
+| `soilPct` | number | yes | 0–100 | Soil moisture, % |
+| `flowLpm` | number | yes | 0–100 | Instantaneous outlet flow, L/min |
+| `flowTotalL` | number | yes | 0–1 000 000 | Total outflow since the device was powered on, L |
+| `rssi` | integer | yes | −127–0 | Wi-Fi signal, dBm |
+| `ts` | integer | no | | Device clock, Unix seconds. Ignored if NTP is not synced (before 2024) |
+| `waterTempC` | number | no | −20–80 | DS18B20 water temperature, °C |
 
-**Doğrulama:** Zorunlu bir alan eksikse, `null` ya da yanlış tipteyse veya bir değer aralık dışındaysa backend **mesajın tamamını** atlar ve loglar. Aralık dışı bir değer kablolama, kalibrasyon ya da firmware hatası demektir; kaydedilirse ortalamaları ve kuralları bozar.
+**Validation:** If a required field is missing, `null` or of the wrong type, or if any value is out of range, the backend drops **the whole message** and logs it. An out-of-range value means a wiring, calibration or firmware bug; storing it would corrupt averages and rules.
 
-**Zaman:** Backend sunucunun alış zamanını esas alır. `ts` yalnızca bilgi amaçlı saklanır.
+**Time:** The backend uses the server's receive time as the source of truth. `ts` is stored for information only.
 
 ## `status`
 
-Düz metin, büyük-küçük harf duyarsız: `online` veya `offline`.
+Plain text, case-insensitive: `online` or `offline`.
 
-- `online`: cihaz bağlanınca kendisi yayınlar.
-- `offline`: Last Will olarak broker yayınlar (cihaz beklenmedik şekilde koptuğunda). Cihaz kapanırken temiz bir `DISCONNECT` gönderecekse önce kendisi yayınlamalıdır, çünkü temiz kopuşta Last Will tetiklenmez.
-- Boş retained mesaj, retained durumu temizler; backend bunu yok sayar.
-- Gelen her `telemetry` mesajı da cihazı online sayar.
+- `online`: published by the device itself when it connects.
+- `offline`: published by the broker as the Last Will (when the device disconnects unexpectedly). If the device sends a clean `DISCONNECT` when shutting down, it must publish this itself first, because the Last Will is not triggered on a clean disconnect.
+- An empty retained message clears the retained state; the backend ignores it.
+- Every incoming `telemetry` message also marks the device as online.
 
-## `cmd` (backend → cihaz, QoS 1, retain yok)
+## `cmd` (backend → device, QoS 1, no retain)
 
 ```json
 {"commandId": "0193a0b4-…", "action": "irrigate", "durationS": 60}
 ```
 
-| `action` | `durationS` | Cihazın yapması gereken |
+| `action` | `durationS` | What the device must do |
 |---|---|---|
-| `irrigate` | zorunlu | Valf aç → pompa çalıştır → süre dolunca pompa durdur → valf kapat |
-| `stop` | — | Çalışan sulamayı ya da pompayı durdur, valfi kapat |
-| `pump_on` | zorunlu | Bakım: pompayı çalıştır (valf açık olmalı) |
-| `pump_off` | — | Bakım: pompayı durdur |
-| `valve_open` | — | Bakım: valfi aç |
-| `valve_close` | — | Bakım: valfi kapat (pompa çalışıyorsa reddet) |
+| `irrigate` | required | Open valve → start pump → when the time is up, stop pump → close valve |
+| `stop` | — | Stop the running irrigation or pump, close the valve |
+| `pump_on` | required | Maintenance: start the pump (the valve must be open) |
+| `pump_off` | — | Maintenance: stop the pump |
+| `valve_open` | — | Maintenance: open the valve |
+| `valve_close` | — | Maintenance: close the valve (reject if the pump is running) |
 
-Süre her zaman `config.pumpMaxS` ile sınırlanır. Bilinmeyen alanlar yok sayılır.
+The duration is always capped by `config.pumpMaxS`. Unknown fields are ignored.
 
-**Cihaz şu durumlarda komutu reddeder** (`state.reason` olarak yazılır):
+**The device rejects the command in these cases** (written as `state.reason`):
 
-| `reason` | Ne zaman |
+| `reason` | When |
 |---|---|
-| `tank_empty` | Depo `config.levelMinPct` altında |
-| `water_quality` | pH `config.phMin`–`phMax` dışında ya da bulanıklık `config.turbidityMaxNtu` üstünde |
-| `valve_closed` | Valf kapalıyken `pump_on` |
-| `pump_running` | Pompa çalışırken `valve_close` |
-| `busy` | Zaten sulama ya da pompa çalışıyor |
-| `invalid` | Eksik/hatalı süre, bilinmeyen `action`, henüz sensör okuması yok |
+| `tank_empty` | The tank is below `config.levelMinPct` |
+| `water_quality` | pH outside `config.phMin`–`phMax`, or turbidity above `config.turbidityMaxNtu` |
+| `valve_closed` | `pump_on` while the valve is closed |
+| `pump_running` | `valve_close` while the pump is running |
+| `busy` | Irrigation or the pump is already running |
+| `invalid` | Missing/invalid duration, unknown `action`, no sensor reading yet |
 
-## `state` (cihaz → backend, QoS 1, **retain**)
+## `state` (device → backend, QoS 1, **retain**)
 
-Her değişiklikte ve her bağlantıdan sonra yayınlanır. Pompa ve valf durumunun doğruluk kaynağı cihazdır.
+Published on every change and after every connection. The device is the source of truth for pump and valve state.
 
 ```json
 {"pumpOn": true, "valveOpen": true, "irrigating": true,
  "lastCommandId": "0193a0b4-…", "lastCommandResult": "accepted", "reason": null}
 ```
 
-| Alan | Açıklama |
+| Field | Description |
 |---|---|
-| `pumpOn`, `valveOpen`, `irrigating` | Güncel durum (zorunlu) |
-| `lastCommandId` | Bu değişikliğin yanıt verdiği komut (opsiyonel) |
-| `lastCommandResult` | `accepted` (başladı), `rejected` (reddedildi), `completed` (bitti ya da durduruldu) |
-| `reason` | `rejected` için yukarıdaki tablodan; `completed` için depo boşalıp erken durduysa `tank_empty` |
+| `pumpOn`, `valveOpen`, `irrigating` | Current state (required) |
+| `lastCommandId` | The command this change responds to (optional) |
+| `lastCommandResult` | `accepted` (started), `rejected`, `completed` (finished or stopped) |
+| `reason` | For `rejected`, from the table above; for `completed`, `tank_empty` if it stopped early because the tank ran empty |
 
-**Akış örneği** (`irrigate`): komut gelir → `accepted` ile `{pumpOn: true, valveOpen: true, irrigating: true}` → süre dolar → `completed` ile hepsi `false`. `stop` gelirse önce yarıda kalan komut için `completed`, sonra `stop`'un kendisi için `completed` yayınlanır.
+**Flow example** (`irrigate`): command arrives → `accepted` with `{pumpOn: true, valveOpen: true, irrigating: true}` → time is up → `completed` with everything `false`. If a `stop` arrives, first `completed` is published for the interrupted command, then `completed` for the `stop` itself.
 
-Backend komut durumunu yalnızca ileri taşır (`Sent → Accepted → Completed`). Bu yüzden retained mesajın tekrar gelmesi sorun çıkarmaz. 30 saniye içinde yanıt alamadığı komutu `Expired` sayar; geç gelen bir yanıt bunu düzeltir.
+The backend only moves a command's status forward (`Sent → Accepted → Completed`), so a re-delivered retained message causes no problems. A command with no response within 30 seconds is marked `Expired`; a late response corrects it.
 
-## `config` (backend → cihaz, QoS 1, **retain**)
+## `config` (backend → device, QoS 1, **retain**)
 
 ```json
 {"phMin": 6.0, "phMax": 8.5, "turbidityMaxNtu": 25, "levelMinPct": 15, "pumpMaxS": 300}
 ```
 
-- Cihazın kendi güvenlik sınırları. Backend'e ulaşılamasa bile bunları uygulamalı.
-- Backend bu mesajı ayarlar değiştiğinde ve cihaz her `online` olduğunda yeniden yayınlar.
-- Cihaz bir config almadan önce yukarıdaki değerleri firmware varsayılanı olarak kullanmalı.
-- Simülatördeki `DeviceController` sınıfı bu kuralların çalışan bir örneği; birim testleri (`DeviceControllerTests`) beklenen davranışı adım adım gösteriyor.
+- These are the device's own safety limits. It must enforce them even when the backend is unreachable.
+- The backend republishes this message whenever the settings change and every time the device comes `online`.
+- Before receiving a config, the device must use the values above as firmware defaults.
+- The `DeviceController` class in the simulator is a working example of these rules; its unit tests (`DeviceControllerTests`) show the expected behavior step by step.

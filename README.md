@@ -48,6 +48,71 @@ Five services run: **web** (the panel, served by nginx, which also proxies `/api
 
 Run all `docker compose` commands from the repository root.
 
+## Connecting a real ESP32 (local network)
+
+While the stack is running, the MQTT broker listens on port `1883` of the computer running Docker, on all network interfaces. An ESP32 on the **same Wi-Fi network** can connect to it directly.
+
+| Setting | Value |
+|---|---|
+| Broker host | The LAN IP of the computer running Docker (see below), e.g. `192.168.1.50` |
+| Port | `1883` (plain MQTT, no TLS) |
+| Username / password | `simulator` / `simulator-dev` (shared development account; anonymous access is disabled) |
+| Client ID | Unique per device: `esp32-<deviceId>`, e.g. `esp32-node3` |
+| Keep-alive | 15 s |
+| Last Will | Topic `rainwater/<deviceId>/status`, payload `offline`, QoS 1, retain |
+| After connecting | Publish `online` to `rainwater/<deviceId>/status` (QoS 1, retain) |
+| Telemetry | Publish JSON to `rainwater/<deviceId>/telemetry` every 10 s |
+| Subscribe to | `rainwater/<deviceId>/cmd` and `rainwater/<deviceId>/config` (QoS 1) |
+
+The full contract (payload fields, valid ranges, commands, `state` replies) is in [backend/docs/mqtt.md](backend/docs/mqtt.md).
+
+**Find the computer's LAN IP:**
+
+| OS | Command |
+|---|---|
+| macOS | `ipconfig getifaddr en0` |
+| Windows | `ipconfig` → "IPv4 Address" of the Wi-Fi adapter |
+| Linux | `hostname -I` |
+
+**Minimal Arduino example** (`WiFi.h`, `PubSubClient`):
+
+```cpp
+#include <WiFi.h>
+#include <PubSubClient.h>
+
+const char* BROKER    = "192.168.1.50";  // LAN IP of the computer running Docker
+const char* DEVICE_ID = "node3";         // must not clash with the simulator (node1, node2)
+
+WiFiClient net;
+PubSubClient mqtt(net);
+
+void connectMqtt() {
+  String clientId    = String("esp32-") + DEVICE_ID;
+  String statusTopic = String("rainwater/") + DEVICE_ID + "/status";
+
+  mqtt.setServer(BROKER, 1883);
+  mqtt.setKeepAlive(15);
+  mqtt.setBufferSize(512);  // the default 256 bytes is tight for the telemetry JSON
+
+  // clientId, user, password, willTopic, willQos, willRetain, willMessage
+  if (mqtt.connect(clientId.c_str(), "simulator", "simulator-dev",
+                   statusTopic.c_str(), 1, true, "offline")) {
+    mqtt.publish(statusTopic.c_str(), "online", true);
+    mqtt.subscribe((String("rainwater/") + DEVICE_ID + "/cmd").c_str(), 1);
+    mqtt.subscribe((String("rainwater/") + DEVICE_ID + "/config").c_str(), 1);
+  }
+}
+```
+
+**Things to watch out for:**
+
+- **Use a device id the simulator does not use.** The simulator runs `node1` and `node2`. Pick another id (e.g. `node3`) or stop the simulator with `docker compose stop simulator`. Two clients with the same id knock each other off and mix up the data.
+- **A new device is visible only to `admin` at first.** A device that was not registered beforehand is registered automatically on its first message, without a site. To show it to the `demo` user, sign in as `admin` and assign it to the "Demo Ev" site (`PUT /api/v1/devices/{id}/site`, e.g. from Scalar), or register it beforehand with `POST /api/v1/devices`.
+- **The computer's IP can change.** Reserve a fixed IP for it in the router (DHCP reservation), or resolve the computer's `.local` name with mDNS on the ESP32.
+- **Some networks block devices from reaching each other** (client isolation: university, guest and public Wi-Fi). If the ESP32 cannot connect at all, use a phone hotspot that both the computer and the ESP32 join.
+- **The computer's firewall** may block incoming connections on port 1883. Allow it if the connection is refused.
+- **Check that it works:** `docker compose logs -f mosquitto` shows each connection with its client ID and username (or the reason it was refused). `docker compose logs -f api` shows telemetry the backend rejected (missing fields, out-of-range values); valid messages are not logged. The device appears in `GET /api/v1/devices` and in the panel after its first valid telemetry.
+
 ## Settings
 
 Copy [.env.example](.env.example) to `.env` (next to `docker-compose.yml`) to change ports, credentials or the simulator scenario. For example:

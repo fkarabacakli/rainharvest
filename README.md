@@ -48,6 +48,35 @@ Five services run: **web** (the panel, served by nginx, which also proxies `/api
 
 Run all `docker compose` commands from the repository root.
 
+## Watching MQTT traffic from your computer
+
+Useful to see what the simulator or a real ESP32 sends, and what the backend sends back.
+
+**With a GUI client** ([MQTTX](https://mqttx.app/), MQTT Explorer, …):
+
+| Setting | Value |
+|---|---|
+| Host | `localhost` (or the computer's LAN IP from another machine), protocol `mqtt://` |
+| Port | `1883` (no TLS) |
+| Username / password | `simulator` / `simulator-dev` |
+| MQTT version | 3.1.1 or 5, both work |
+
+After connecting, **add a subscription**. The client shows nothing until you do, and MQTTX suggests `testtopic/#` by default, which nobody publishes to. Use:
+
+| Topic | Shows |
+|---|---|
+| `rainwater/#` | Everything: telemetry, status, state, commands, config |
+| `rainwater/+/telemetry` | Sensor readings only (every 5 s per simulated device) |
+| `rainwater/node1/#` | Everything from or to one device |
+
+Right after subscribing you immediately get the retained `status`, `state` and `config` messages; telemetry follows every few seconds.
+
+**Without installing anything** (uses the Mosquitto image's client):
+
+```bash
+docker compose exec mosquitto mosquitto_sub -u simulator -P simulator-dev -t 'rainwater/#' -v
+```
+
 ## Connecting a real ESP32 (local network)
 
 While the stack is running, the MQTT broker listens on port `1883` of the computer running Docker, on all network interfaces. An ESP32 on the **same Wi-Fi network** can connect to it directly.

@@ -1,75 +1,75 @@
-# Gerçek Zamanlı Sözleşme (SignalR)
+# Real-Time Contract (SignalR)
 
-> Panel için canlı veri. REST API'nin tamamlayıcısıdır: ilk durumu REST'ten al, sonraki değişiklikleri buradan dinle.
-> Kod karşılığı: `src/RainHarvest.Api/Features/Live/` (`ILiveClient` olay listesinin kaynağıdır).
+> Live data for the panel. It complements the REST API: load the initial state from REST, then listen for changes here.
+> Code counterpart: `src/RainHarvest.Api/Features/Live/` (`ILiveClient` is the source of truth for the event list).
 
-## Bağlantı
+## Connection
 
 | | |
 |---|---|
 | URL | `http://localhost:5255/hubs/live` |
-| Kimlik | `POST /api/v1/auth/token` ile alınan token. SignalR istemcisi bunu `access_token` query parametresiyle gönderir (WebSocket'te başlık gönderilemediği için). |
-| Yön | Yalnızca sunucu → istemci. Hub'da çağrılacak bir metot yok. |
-| JSON | camelCase; enum'lar metin (`"Rule"`, `"Accepted"`, `"WaterQualityBad"`) |
+| Credentials | The token obtained from `POST /api/v1/auth/token`. The SignalR client sends it as the `access_token` query parameter (because headers cannot be sent over WebSocket). |
+| Direction | Server → client only. There are no hub methods to call. |
+| JSON | camelCase; enums as strings (`"Rule"`, `"Accepted"`, `"WaterQualityBad"`) |
 
-Token yoksa ya da geçersizse bağlantı 401 ile reddedilir. Token süresi dolunca (8 saat) yeni token alıp yeniden bağlanmak gerekir.
+If the token is missing or invalid, the connection is rejected with 401. When the token expires (8 hours), get a new token and reconnect.
 
-## Kim neyi alır
+## Who receives what
 
-- **Kullanıcı:** Bağlandığı anda üyesi olduğu her mahalin cihaz olaylarını alır. Başka mahallerin olayları ona hiç gönderilmez.
-- **Admin:** Tüm cihazların olaylarını alır; mahalsiz cihazlar dahil.
-- Üyelik değişirse yeni durum **yeniden bağlanınca** geçerli olur.
+- **User:** As soon as they connect, they receive the device events of every site they are a member of. Events from other sites are never sent to them.
+- **Admin:** Receives events from all devices, including devices without a site.
+- If membership changes, the new state takes effect **after reconnecting**.
 
-Filtreleme sunucuda yapılır. İstemcinin abone olması gerekmez; belirli bir cihazı göstermek istiyorsa gelen olaylardaki `deviceId` alanına göre filtreler.
+Filtering happens on the server. The client does not need to subscribe; if it wants to show a specific device, it filters incoming events by their `deviceId` field.
 
-## Olaylar
+## Events
 
-| Olay | Ne zaman | Payload |
+| Event | When | Payload |
 |---|---|---|
-| `ReadingReceived` | Her geçerli telemetri (≈10 sn'de bir, cihaz başına) | `{ deviceId, reading: ReadingDto }` |
-| `DeviceStatusChanged` | Cihaz online/offline oldu | `{ deviceId, isOnline, at }` |
-| `ActuatorStateChanged` | Cihaz pompa/valf durumunu bildirdi | `{ deviceId, pumpOn, valveOpen, irrigating, at }` |
-| `CommandUpdated` | Komut oluşturuldu ya da durumu değişti | `CommandDto` (REST'teki ile aynı) |
-| `AlertRaised` | Yeni uyarı açıldı | `AlertDto` |
-| `AlertResolved` | Uyarının sebebi ortadan kalktı | `AlertDto` (`resolvedAt` dolu) |
-| `AlertAcknowledged` | Biri uyarıyı onayladı | `AlertDto` (`acknowledgedAt` dolu) |
+| `ReadingReceived` | Every valid telemetry message (≈ every 10 s, per device) | `{ deviceId, reading: ReadingDto }` |
+| `DeviceStatusChanged` | A device went online/offline | `{ deviceId, isOnline, at }` |
+| `ActuatorStateChanged` | A device reported its pump/valve state | `{ deviceId, pumpOn, valveOpen, irrigating, at }` |
+| `CommandUpdated` | A command was created or its status changed | `CommandDto` (same as in REST) |
+| `AlertRaised` | A new alert was opened | `AlertDto` |
+| `AlertResolved` | The cause of the alert went away | `AlertDto` (`resolvedAt` set) |
+| `AlertAcknowledged` | Someone acknowledged the alert | `AlertDto` (`acknowledgedAt` set) |
 
-`ReadingDto`, `CommandDto` ve `AlertDto` şemaları OpenAPI dokümanında (`/openapi/v1.json`) tanımlı; REST yanıtlarıyla birebir aynı.
+The `ReadingDto`, `CommandDto` and `AlertDto` schemas are defined in the OpenAPI document (`/openapi/v1.json`); they are identical to the REST responses.
 
-### Örnek: manuel sulama akışı
+### Example: manual irrigation flow
 
 ```
 POST /devices/node1/commands {action:"irrigate", durationS:60}  → 202 { id, status:"Sent" }
 CommandUpdated        { id, status:"Sent" }
 CommandUpdated        { id, status:"Accepted" }
 ActuatorStateChanged  { pumpOn:true, valveOpen:true, irrigating:true }
-ReadingReceived       { reading: { flowLpm: 4, ... } }   (sulama süresince)
+ReadingReceived       { reading: { flowLpm: 4, ... } }   (during irrigation)
 CommandUpdated        { id, status:"Completed" }
 ActuatorStateChanged  { pumpOn:false, valveOpen:false, irrigating:false }
 ```
 
-Olayların sırası cihazın mesaj sırasını izler. İstemci, her zaman en son gelen `status`'u esas almalı.
+The order of events follows the device's message order. The client should always trust the most recently received `status`.
 
-## Uyarılar
+## Alerts
 
-| `type` | `severity` | Açılır | Kendiliğinden kapanır |
+| `type` | `severity` | Opens | Closes automatically |
 |---|---|---|---|
-| `WaterQualityBad` | `Warning` | pH ayar aralığı dışında ya da bulanıklık limit üstünde | pH aralığın 0.1 içinde ve bulanıklık limitin %90'ının altında |
-| `TankLow` | `Warning` | Depo `levelMinPct` altında | Depo `levelMinPct + 5` üstüne çıkınca |
-| `DeviceOffline` | `Critical` | Cihaz offline oldu | Cihaz yeniden online oldu |
+| `WaterQualityBad` | `Warning` | pH outside the configured range, or turbidity above the limit | pH within 0.1 inside the range and turbidity below 90% of the limit |
+| `TankLow` | `Warning` | Tank below `levelMinPct` | When the tank rises above `levelMinPct + 5` |
+| `DeviceOffline` | `Critical` | The device went offline | The device came back online |
 
-- Bir cihazda aynı tipte en fazla bir açık uyarı olur. Sorun sürdükçe yeni uyarı açılmaz.
-- Kapanma eşiği açılma eşiğinden biraz daha sıkı (histerezis). Böylece eşik etrafında gidip gelen bir değer uyarıyı sürekli açıp kapatmaz.
-- **Onaylamak** (`POST /alerts/{id}/ack`) uyarıyı kapatmaz; yalnızca birinin gördüğünü kaydeder. Uyarı, sebebi ortadan kalkınca kapanır.
+- A device has at most one open alert of each type. No new alert is opened while the problem persists.
+- The closing threshold is slightly stricter than the opening threshold (hysteresis), so a value hovering around the threshold does not keep opening and closing the alert.
+- **Acknowledging** (`POST /alerts/{id}/ack`) does not close the alert; it only records that someone saw it. The alert closes when its cause goes away.
 
-## Örnek istemci (TypeScript)
+## Example client (TypeScript)
 
 ```ts
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 
 const connection = new HubConnectionBuilder()
   .withUrl("http://localhost:5255/hubs/live", {
-    accessTokenFactory: () => auth.accessToken, // /auth/token yanıtındaki access_token
+    accessTokenFactory: () => auth.accessToken, // access_token from the /auth/token response
   })
   .withAutomaticReconnect()
   .configureLogging(LogLevel.Warning)
@@ -82,8 +82,8 @@ connection.on("AlertRaised", (alert) => showToast(alert.message));
 await connection.start();
 ```
 
-**Yeniden bağlanınca** arada kaçan olaylar tekrar gönderilmez. `onreconnected` içinde ekranın ihtiyaç duyduğu verileri REST'ten yeniden yükle: `/devices`, `/alerts`, açık komutlar.
+**After reconnecting,** events missed in between are not resent. In `onreconnected`, reload the data the screen needs from REST: `/devices`, `/alerts`, open commands.
 
 ## CORS
 
-İzinli origin'ler `Cors:AllowedOrigins` ayarından okunur. Development'ta `http://localhost:5173` (Vite), `:3000` (React/Next) ve `:4200` (Angular) açık. Başka bir adres gerekirse `appsettings.Development.json`'a eklenir. SignalR JS istemcisi negotiate isteğini varsayılan olarak `withCredentials: true` ile gönderir; backend izinli origin'ler için buna izin verir, istemcide ek ayar gerekmez.
+Allowed origins are read from the `Cors:AllowedOrigins` setting. In Development, `http://localhost:5173` (Vite), `:3000` (React/Next) and `:4200` (Angular) are allowed. If another address is needed, add it to `appsettings.Development.json`. The SignalR JS client sends the negotiate request with `withCredentials: true` by default; the backend allows this for permitted origins, so no extra client configuration is needed.

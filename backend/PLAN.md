@@ -1,80 +1,86 @@
-# Backend Planı — RainHarvest
+# Backend Plan — RainHarvest
 
-> Durum: **Taslak, onay bekliyor.** Kod yazımı M0 onayıyla başlar.
-> İlgili: [../architecture.md](../architecture.md) (sistem mimarisi, MQTT sözleşmesi), [../requirements.md](../requirements.md)
+> Status: **Draft, awaiting approval.** Coding starts once M0 is approved.
+> Related: [../architecture.md](../architecture.md) (system architecture, MQTT contract), [../requirements.md](../requirements.md)
 
-## 1. Amaç ve kapsam
+## 1. Purpose and scope
 
-Backend, ESP32 cihazlarından MQTT ile gelen veriyi alır, saklar, kuralları çalıştırır ve panel ekibine **REST + SignalR API** sunar.
+The backend receives data from ESP32 devices over MQTT, stores it, runs the rules and offers the panel team a **REST + SignalR API**.
 
-**Kapsamda**
-- MQTT üzerinden telemetri, eyleyici durumu ve cihaz durumunu (LWT) almak ve doğrulamak
-- Kalıcı kayıt (PostgreSQL + TimescaleDB)
-- Kural motoru: sulama, su kalitesi
-- Manuel komut API'si (pompa, valf)
-- Eşik ayarları ve cihaza retained `config` yayını
-- Uyarılar: kayıt + SignalR
-- Geçmiş sorgular ve CSV dışa aktarımı (Python analizi için)
-- JWT kimlik doğrulama
-- **Mahaller (site):** her kullanıcı yalnızca üyesi olduğu mahallerin (ev, ofis…) cihazlarını görür; bir kullanıcı birden fazla mahale üye olabilir
+**In scope**
+- Receiving and validating telemetry, actuator state and device status (LWT) over MQTT
+- Persistent storage (PostgreSQL + TimescaleDB)
+- Rule engine: irrigation, water quality
+- Manual command API (pump, valve)
+- Threshold settings and publishing a retained `config` to the device
+- Alerts: storage + SignalR
+- Historical queries and CSV export (for Python analysis)
+- JWT authentication
+- **Sites:** each user only sees the devices of the sites (home, office…) they are a member of; a user can be a member of several sites
 - OpenAPI + Scalar
-- **Cihaz simülatörü** ve **docker-compose** (yerel Mosquitto)
+- **Device simulator** and **docker-compose** (local Mosquitto)
 
-**Kapsam dışında**
-- Panel arayüzü (başka ekip üyesi yapacak; backend yalnızca sözleşme sunar)
-- Dış bildirim kanalları (Telegram vb.). Şimdilik çıkarıldı; uyarılar panelde SignalR ile görünür. İleride `RaiseAlert` slice'ına bir bildirim adımı eklenerek kolayca geri getirilebilir.
+**Out of scope**
+- The panel UI (another team member builds it; the backend only provides the contract)
+- External notification channels (Telegram etc.). Removed for now; alerts appear in the panel via SignalR. They can easily be brought back later by adding a notification step to the `RaiseAlert` slice.
 - Firmware
-- Tam OAuth2 yetkilendirme sunucusu, refresh token, kullanıcı kayıt ekranı (ilk sürümde)
-- Mahal içi roller ve kullanıcıların kendi mahallerine üye eklemesi; şimdilik tüm yönetim Admin'de (bkz. §5, ileride eklemek ucuz)
-- Cihazın kullanıcı tarafından eşleme koduyla (claim code) eklenmesi; cihazları Admin atar
-- Cihaza özel MQTT şifresi ve broker ACL'i. Tüm cihazlar ortak bir MQTT hesabı kullanır (okul projesi; gerekirse sonradan eklenir, bkz. §13)
-- Yönetilen bulut platformları (PaaS); yayın kendi VPS'imizde docker compose ile yapılır (M6)
+- A full OAuth2 authorization server, refresh tokens, a user sign-up screen (in the first version)
+- Roles within a site and users adding members to their own sites; for now all management is done by Admins (see §5, cheap to add later)
+- Users adding a device with a claim code; Admins assign devices
+- Per-device MQTT passwords and broker ACLs. All devices share one MQTT account (school project; can be added later if needed, see §13)
+- Managed cloud platforms (PaaS); deployment is done on our own VPS with docker compose (M6)
 
-## 2. Kararlar
+## 2. Decisions
 
-| # | Konu | Karar | Gerekçe |
+| # | Topic | Decision | Rationale |
 |---|---|---|---|
-| D1 | Platform | .NET 10 (LTS), ASP.NET Core Minimal API | Makinede SDK 10 kurulu |
-| D2 | Mimari | **Vertical slice**, tek web projesi | Katman projeleri bu boyutta yalnızca tören olur |
-| D3 | Slice deseni | Feature başına bir dosya: endpoint + request/response + handler | Bir özelliği değiştirmek için tek bir yere bakılır |
-| D4 | Mediator | **MediatR yok**; düz handler sınıfları | Lisans değişti, ihtiyaç yok |
-| D5 | Endpoint kaydı | `IEndpoint` + assembly taraması | `Program.cs` şişmesin |
-| D6 | MQTT girişi | Slice'lar `IMqttHandler` uygular, `MqttWorker` topic'e göre yönlendirir | MQTT de HTTP gibi bir giriş noktası olur |
-| D7 | Slice'lar arası iletişim | Uygulama içi olaylar (`Channel<T>` tabanlı) | Kural ve uyarılar telemetri slice'ına doğrudan bağlanmaz |
-| D8 | Veritabanı | **PostgreSQL 17 + TimescaleDB**, EF Core + Npgsql | Telemetri bir zaman serisi. Hypertable, zaman gruplama, continuous aggregate, sıkıştırma ve saklama politikaları hazır geliyor. Bkz. §7 |
-| D9 | Auth | **API kendi JWT'sini basar** (HMAC-SHA256), doğrulama standart `AddJwtBearer` | Basit. Resource-server tasarımı sayesinde ileride Keycloak'a geçişte endpoint kodu değişmez |
-| D10 | Roller ve mahaller | Global iki rol: `Admin`, `User`. Erişim **mahal üyeliğiyle** belirlenir; mahal içi rol yok | Bkz. §5. Mahal içi rol ileride `site_members`'a bir kolonla eklenir |
-| D20 | Mahal atama | Cihazı mahale, kullanıcıyı mahale yalnızca Admin atar | En basit güvenli model |
-| D22 | Önceden kayıt (tak-çalıştır) | Admin cihazı ilk bağlantıdan önce id + mahal ile kaydeder; cihaz bağlanınca doğrudan mahalinde görünür. id, cihaza fabrikada yüklenir ya da ESP32 MAC'inden türetilir | Kullanıcı hiçbir şey yapmadan cihazını görür |
-| D21 | Topic'te mahal yok | MQTT topic'i `rainwater/<deviceId>/...` olarak kalır | Cihaz mahalini bilmez; taşıma firmware değişikliği gerektirmez |
-| D11 | API dokümantasyonu | `Microsoft.AspNetCore.OpenApi` + Scalar, tek güvenlik şeması OAuth2 (password flow), yalnızca Development'ta | Scalar "Authorize" ile kendisi giriş yapar |
-| D23 | Tek giriş noktası | Yalnızca `POST /auth/token` (OAuth2 password grant); ayrı JSON login yok | Standart format; Keycloak'a geçişte istemciler için yalnızca URL değişir |
-| D12 | Gerçek zamanlı veri | SignalR (`/hubs/live`), sözleşmesi [docs/realtime.md](docs/realtime.md) içinde. Token `?access_token=` ile yalnızca `/hubs` altında kabul edilir | OpenAPI SignalR'ı kapsamıyor; tarayıcı WebSocket'te başlık gönderemez |
-| D24 | CORS | İzinli origin'ler `Cors:AllowedOrigins` ayarından; Development'ta `:5173`, `:3000`, `:4200`. `AllowCredentials` açık (SignalR JS istemcisi negotiate'i credentials ile yapar); kimlik doğrulama cookie değil bearer token olduğu için CSRF riski yok | Panel ayrı origin'de çalışacak |
-| D13 | Hata modeli | `ProblemDetails` (RFC 9457), doğrulama hataları alan bazında | Panel tek bir formatı işler |
-| D14 | API yolu | `/api/v1/...` | |
-| D15 | Zaman | Her yerde UTC, ISO 8601. Sunucu alış zamanı esas, cihaz zamanı ayrıca saklanır | ESP32 saati kayabilir |
-| D16 | Dış bildirim | Şimdilik yok | Kapsamı daraltmak için çıkarıldı |
-| D17 | Broker | Geliştirme: yerel Mosquitto (docker). **Production: VPS'te Mosquitto**, internete yalnızca 8883 (TLS) açık; HiveMQ Cloud kullanılmıyor | Her şey tek sunucuda, dış hesap ve kota yok |
-| D25 | Yayın | Kendi VPS'imiz; tek sunucu, `docker-compose.prod.yml`. HTTPS'i Caddy (Let's Encrypt) sağlar, veritabanı dışarıya kapalı | Okul projesi ölçeği için en basit ve tam kontrollü yol |
-| D26 | MQTT TLS | Kendi küçük CA'mız: bir script CA + sunucu sertifikası (alan adı/IP SAN, 2–3 yıl) üretir; ESP32 firmware'i CA sertifikasını gömer. Docker iç ağında API ↔ Mosquitto şifresiz 1883 | Let's Encrypt'in 90 günlük yenilemesi ve Caddy'nin root'a ait anahtar dosyası Mosquitto için sorun çıkarır; kendi CA'mızda yenileme derdi yok, alan adı şart değil |
-| D18 | Sırlar | `dotnet user-secrets` (yerel), ortam değişkenleri (docker). Repo'ya sır girmez | |
-| D19 | Doğruluk kaynağı | Eyleyici durumu için **cihazın bildirdiği `state`** esas alınır, gönderilen komut değil | Güvenlik kuralları ESP32'de; cihaz komutu reddedebilir |
+| D1 | Platform | .NET 10 (LTS), ASP.NET Core Minimal API | SDK 10 is installed on the machine |
+| D2 | Architecture | **Vertical slice**, single web project | Layer projects would only be ceremony at this size |
+| D3 | Slice pattern | One file per feature: endpoint + request/response + handler | To change a feature you look in one place |
+| D4 | Mediator | **No MediatR**; plain handler classes | The license changed, and we don't need it |
+| D5 | Endpoint registration | `IEndpoint` + assembly scanning | Keeps `Program.cs` from bloating |
+| D6 | MQTT input | Slices implement `IMqttHandler`, `MqttWorker` routes by topic | MQTT becomes an entry point just like HTTP |
+| D7 | Communication between slices | In-process events (`Channel<T>` based) | Rules and alerts are not coupled directly to the telemetry slice |
+| D8 | Database | **PostgreSQL 17 + TimescaleDB**, EF Core + Npgsql | Telemetry is a time series. Hypertables, time bucketing, continuous aggregates, compression and retention policies come built in. See §7 |
+| D9 | Auth | **The API issues its own JWT** (HMAC-SHA256), validation via the standard `AddJwtBearer` | Simple. Thanks to the resource-server design, endpoint code will not change if we move to Keycloak later |
+| D10 | Roles and sites | Two global roles: `Admin`, `User`. Access is determined by **site membership**; there are no roles within a site | See §5. Site roles can be added later with a column on `site_members` |
+| D20 | Site assignment | Only Admins assign devices to sites and users to sites | The simplest safe model |
+| D22 | Pre-registration (plug and play) | An Admin registers the device with id + site before its first connection; once the device connects it appears directly in its site. The id is flashed at the factory or derived from the ESP32 MAC | The user sees their device without doing anything |
+| D21 | No site in the topic | The MQTT topic stays `rainwater/<deviceId>/...` | The device does not know its site; moving it requires no firmware change |
+| D11 | API documentation | `Microsoft.AspNetCore.OpenApi` + Scalar, a single OAuth2 (password flow) security scheme, Development only | Scalar logs in by itself via "Authorize" |
+| D23 | Single login entry point | Only `POST /auth/token` (OAuth2 password grant); no separate JSON login | Standard format; on a move to Keycloak only the URL changes for clients |
+| D12 | Real-time data | SignalR (`/hubs/live`), contract in [docs/realtime.md](docs/realtime.md). The token is accepted via `?access_token=` only under `/hubs` | OpenAPI does not cover SignalR; browsers cannot send headers on WebSocket |
+| D24 | CORS | Allowed origins come from the `Cors:AllowedOrigins` setting; in Development `:5173`, `:3000`, `:4200`. `AllowCredentials` is on (the SignalR JS client negotiates with credentials); since authentication uses a bearer token rather than a cookie, there is no CSRF risk | The panel will run on a different origin |
+| D13 | Error model | `ProblemDetails` (RFC 9457), validation errors per field | The panel handles a single format |
+| D14 | API path | `/api/v1/...` | |
+| D15 | Time | UTC everywhere, ISO 8601. The server receive time is authoritative; the device time is stored separately | The ESP32 clock can drift |
+| D16 | External notifications | None for now | Removed to narrow the scope |
+| D17 | Broker | Development: local Mosquitto (docker). **Production: Mosquitto on the VPS**, only 8883 (TLS) exposed to the internet; HiveMQ Cloud is not used | Everything on one server, no external accounts or quotas |
+| D25 | Deployment | Our own VPS; a single server, `docker-compose.prod.yml`. HTTPS via Caddy (Let's Encrypt), the database is not exposed | The simplest, fully controlled path at school-project scale |
+| D26 | MQTT TLS | Our own small CA: a script generates a CA + server certificate (domain/IP SAN, 2–3 years); the ESP32 firmware embeds the CA certificate. Inside the Docker network API ↔ Mosquitto uses plain 1883 | Let's Encrypt's 90-day renewal and Caddy's root-owned key file cause trouble for Mosquitto; with our own CA there is no renewal hassle and no domain is required |
+| D18 | Secrets | `dotnet user-secrets` (local), environment variables (docker). No secrets in the repo | |
+| D19 | Source of truth | For actuator state, **the `state` reported by the device** is authoritative, not the command sent | Safety rules live on the ESP32; the device may reject a command |
 
-## 3. Solution yapısı
+## 3. Solution structure
 
 ```
-backend/
-├─ RainHarvest.slnx
-├─ PLAN.md
-├─ docker-compose.yml
+rainharvest/                    (repository root)
+├─ docker-compose.yml           (whole project: db, mosquitto, api, simulator, web)
+├─ .env.example
 ├─ docker/
 │  └─ mosquitto/
 │     ├─ mosquitto.conf
-│     └─ passwd                 (geliştirme kullanıcıları: api, simulator)
+│     └─ init.sh                (generates the password file for the development users: api, simulator)
+├─ frontend/                    (panel; Dockerfile + nginx.conf serve it and proxy /api and /hubs)
+└─ backend/
+   └─ (below)
+
+backend/
+├─ RainHarvest.slnx
+├─ PLAN.md
 ├─ docs/
-│  ├─ realtime.md               (SignalR sözleşmesi)
-│  └─ mqtt.md                   (topic ve payload sözleşmesi; architecture.md'den taşınır)
+│  ├─ realtime.md               (SignalR contract)
+│  └─ mqtt.md                   (topic and payload contract; moved from architecture.md)
 ├─ src/
 │  ├─ RainHarvest.Api/
 │  │  ├─ Program.cs
@@ -90,285 +96,286 @@ backend/
 │  │  │  └─ Live/          LiveHub
 │  │  ├─ Domain/           Device, Reading, DeviceCommand, DeviceSettings, Site, User (Alert: M4)
 │  │  ├─ Infrastructure/
-│  │  │  ├─ Persistence/   AppDbContext, Migrations (Timescale SQL'i dahil), Seed
+│  │  │  ├─ Persistence/   AppDbContext, Migrations (including Timescale SQL), Seed
 │  │  │  ├─ Mqtt/          MqttWorker, MqttPublisher, MqttOptions, TopicRouter
 │  │  │  ├─ Auth/          JwtTokenIssuer, JwtOptions
 │  │  │  └─ Events/        InProcessEventBus
-│  │  └─ Common/           IEndpoint, IMqttHandler, ProblemDetails eşlemeleri, sayfalama
-│  └─ RainHarvest.Contracts/     (yalnızca MQTT payload DTO'ları; Api ve Simulator paylaşır)
+│  │  └─ Common/           IEndpoint, IMqttHandler, ProblemDetails mappings, pagination
+│  └─ RainHarvest.Contracts/     (MQTT payload DTOs only; shared by Api and Simulator)
 ├─ tools/
 │  └─ RainHarvest.DeviceSimulator/
 └─ tests/
-   ├─ RainHarvest.Api.UnitTests/          (kurallar, handler'lar)
+   ├─ RainHarvest.Api.UnitTests/          (rules, handlers)
    └─ RainHarvest.Api.IntegrationTests/   (WebApplicationFactory + Testcontainers: TimescaleDB + Mosquitto)
 ```
 
-**Not:** `RainHarvest.Contracts` tek istisna. MQTT payload'ı backend ile simülatör arasında ortak olduğu için kopyalanmaz, paylaşılır. İçinde mantık olmaz, yalnızca record'lar bulunur.
+**Note:** `RainHarvest.Contracts` is the only exception. Because the MQTT payload is shared between the backend and the simulator, it is shared rather than copied. It contains no logic, only records.
 
-## 4. API sözleşmesi (ilk sürüm)
+## 4. API contract (first version)
 
-Tümü `/api/v1` altında. Panel ekibi `/openapi/v1.json` üzerinden client üretebilir.
+Everything is under `/api/v1`. The panel team can generate a client from `/openapi/v1.json`.
 
-| Metot | Yol | Erişim | Açıklama |
+| Method | Path | Access | Description |
 |---|---|---|---|
-| POST | `/auth/token` | anonim | OAuth2 password grant (form: `grant_type=password`, `username`, `password`) → `{access_token, token_type, expires_in, user}`. Hatalar RFC 6749 formatında (`invalid_grant`, `unsupported_grant_type`). Panel ve Scalar'ın "Authorize" düğmesi bunu kullanır. Token `Authorization: Bearer <token>` başlığıyla gönderilir |
-| GET | `/auth/me` | giriş yapmış | Oturumdaki kullanıcı + üyesi olduğu mahaller |
-| GET | `/users` | Admin | Kullanıcı listesi |
-| POST | `/users` | Admin | Kullanıcı oluştur (`User` veya `Admin`) |
-| GET | `/sites` | giriş yapmış | Admin: tüm mahaller. User: üyesi olduğu mahaller |
-| POST | `/sites` | Admin | Mahal oluştur |
-| GET | `/sites/{id}` | mahal üyesi | Mahal + cihazları |
-| PUT | `/sites/{id}` | Admin | Mahalin adını değiştir |
-| GET | `/sites/{id}/members` | Admin | Üyeler |
-| PUT | `/sites/{id}/members/{userId}` | Admin | Üye ekle (idempotent) |
-| DELETE | `/sites/{id}/members/{userId}` | Admin | Üyeyi çıkar |
-| POST | `/devices` | Admin | Önceden kayıt: `{id, name, siteId?}`. id zaten varsa 409 |
-| PUT | `/devices/{id}/name` | Admin | `{name}` ile cihazın görünen adını değiştir |
-| PUT | `/devices/{id}/site` | Admin | `{siteId}` ile cihazı mahale ata, `{siteId: null}` ile mahalden çıkar |
-| GET | `/devices` | giriş yapmış | Admin: tüm cihazlar (mahalsizler dahil). User: üyesi olduğu mahallerin cihazları |
-| GET | `/devices/{id}` | cihaza erişimi olan | Cihaz detayı + son okuma + eyleyici durumu |
-| GET | `/devices/{id}/readings/latest` | cihaza erişimi olan | Son okuma |
-| GET | `/devices/{id}/readings` | cihaza erişimi olan | Ham okumalar: `from`, `to` (en fazla 24 saat), `limit`; devamı varsa `nextFrom` döner |
-| GET | `/devices/{id}/readings/aggregate` | cihaza erişimi olan | Gruplanmış istatistik: `bucket` = 1m (≤7 gün), 15m (≤90 gün), 1h (≤400 gün), `from`, `to` |
-| GET | `/devices/{id}/readings/export.csv` | cihaza erişimi olan | CSV |
-| POST | `/devices/{id}/commands` | cihaza erişimi olan | `{action, durationS?}`; action = `irrigate`, `stop`, `pump_on`, `pump_off`, `valve_open`, `valve_close` → **202** + komut (status `Sent`). Cihaz offline: **409**, broker yok: **503** |
-| GET | `/devices/{id}/commands` | cihaza erişimi olan | Komut geçmişi, yeniden eskiye (`limit`, varsayılan 50) |
-| GET | `/devices/{id}/commands/{commandId}` | cihaza erişimi olan | Tek komut ve durumu: `Sent`, `Accepted`, `Rejected`, `Completed`, `Expired` |
-| GET | `/devices/{id}/settings` | cihaza erişimi olan | Eşikler |
-| PUT | `/devices/{id}/settings` | Admin | Eşikleri güncelle → retained `config` yayınla |
-| GET | `/alerts` | giriş yapmış | Erişebildiği cihazların uyarıları, yeniden eskiye. `status=active` (varsayılan; kapanmamış) / `resolved` / `all`, `deviceId`, `limit` |
-| POST | `/alerts/{id}/ack` | cihaza erişimi olan | Uyarıyı onayla (görüldü). Uyarıyı kapatmaz; idempotent |
-| GET | `/health` | anonim | DB + MQTT bağlantısı |
+| POST | `/auth/token` | anonymous | OAuth2 password grant (form: `grant_type=password`, `username`, `password`) → `{access_token, token_type, expires_in, user}`. Errors in RFC 6749 format (`invalid_grant`, `unsupported_grant_type`). Used by the panel and by Scalar's "Authorize" button. The token is sent in the `Authorization: Bearer <token>` header |
+| GET | `/auth/me` | logged in | The current user + the sites they are a member of |
+| GET | `/users` | Admin | User list |
+| POST | `/users` | Admin | Create a user (`User` or `Admin`) |
+| GET | `/sites` | logged in | Admin: all sites. User: the sites they are a member of |
+| POST | `/sites` | Admin | Create a site |
+| GET | `/sites/{id}` | site member | Site + its devices |
+| PUT | `/sites/{id}` | Admin | Rename the site |
+| GET | `/sites/{id}/members` | Admin | Members |
+| PUT | `/sites/{id}/members/{userId}` | Admin | Add a member (idempotent) |
+| DELETE | `/sites/{id}/members/{userId}` | Admin | Remove a member |
+| POST | `/devices` | Admin | Pre-registration: `{id, name, siteId?}`. 409 if the id already exists |
+| PUT | `/devices/{id}/name` | Admin | Change the device's display name with `{name}` |
+| PUT | `/devices/{id}/site` | Admin | Assign the device to a site with `{siteId}`, remove it from its site with `{siteId: null}` |
+| GET | `/devices` | logged in | Admin: all devices (including those without a site). User: devices of the sites they are a member of |
+| GET | `/devices/{id}` | has device access | Device details + latest reading + actuator state |
+| GET | `/devices/{id}/readings/latest` | has device access | Latest reading |
+| GET | `/devices/{id}/readings` | has device access | Raw readings: `from`, `to` (at most 24 hours), `limit`; returns `nextFrom` if there is more |
+| GET | `/devices/{id}/readings/aggregate` | has device access | Bucketed statistics: `bucket` = 1m (≤7 days), 15m (≤90 days), 1h (≤400 days), `from`, `to` |
+| GET | `/devices/{id}/readings/export.csv` | has device access | CSV |
+| POST | `/devices/{id}/commands` | has device access | `{action, durationS?}`; action = `irrigate`, `stop`, `pump_on`, `pump_off`, `valve_open`, `valve_close` → **202** + command (status `Sent`). Device offline: **409**, no broker: **503** |
+| GET | `/devices/{id}/commands` | has device access | Command history, newest first (`limit`, default 50) |
+| GET | `/devices/{id}/commands/{commandId}` | has device access | A single command and its status: `Sent`, `Accepted`, `Rejected`, `Completed`, `Expired` |
+| GET | `/devices/{id}/settings` | has device access | Thresholds |
+| PUT | `/devices/{id}/settings` | Admin | Update thresholds → publish a retained `config` |
+| GET | `/alerts` | logged in | Alerts for the devices the user can access, newest first. `status=active` (default; not closed) / `resolved` / `all`, `deviceId`, `limit` |
+| POST | `/alerts/{id}/ack` | has device access | Acknowledge the alert (seen). Does not close it; idempotent |
+| GET | `/health` | anonymous | DB + MQTT connection |
 
-**Neden ayrı bir `irrigate` komutu var?** Valf çıkışta, pompadan sonra duruyor. Sulama "valf aç → pompa çalıştır → pompa durdur → valf kapat" sırasıyla yapılmalı. Bu sırayı ve kilitlemeyi (kapalı valfe karşı pompa çalışmaz) **cihaz** yönetir. Backend ve panel yalnızca "şu kadar süre sula" der. Tek tek pompa ve valf komutları bakım içindir ve cihaz kilitlemeye aykırı olanları reddeder.
+**Why is there a separate `irrigate` command?** The valve is on the outlet, after the pump. Irrigation must follow the sequence "open valve → start pump → stop pump → close valve". The **device** manages this sequence and the interlock (the pump does not run against a closed valve). The backend and the panel only say "irrigate for this long". The individual pump and valve commands are for maintenance, and the device rejects those that violate the interlock.
 
-**"Cihaza erişimi olan"** = Admin ya da cihazın mahaline üye olan kullanıcı. Erişimi olmayan biri için yanıt **404**'tür, 403 değil; böylece başkasının cihazının var olup olmadığı anlaşılmaz.
+**"Has device access"** = an Admin, or a user who is a member of the device's site. For someone without access the response is **404**, not 403; that way nobody can tell whether someone else's device exists.
 
-**Komutlar neden 202 dönüyor?** Komut MQTT'ye iletilir, ama sonucunu cihaz belirler. Cihaz `state` mesajında `lastCommandId` ile yanıt verir. Panel sonucu şimdilik `GET .../commands/{commandId}` ile, M4'ten itibaren SignalR'dan `CommandUpdated` olarak görür. Cihaz offline ise backend **409** döner.
+**Why do commands return 202?** The command is forwarded to MQTT, but the device decides the outcome. The device responds in its `state` message with `lastCommandId`. For now the panel sees the result via `GET .../commands/{commandId}`, and from M4 on as `CommandUpdated` over SignalR. If the device is offline, the backend returns **409**.
 
-## 5. Kimlik doğrulama ve yetki
+## 5. Authentication and authorization
 
-- `POST /auth/token` (OAuth2 password grant) → HMAC-SHA256 ile imzalı JWT. Claim'ler: `sub`, `name`, `role` (`Admin`/`User`), `exp`. Süre: 8 saat (yapılandırılabilir).
-- **Mahal listesi token'a konmaz.** Erişim her istekte veritabanından kontrol edilir; böylece mahalden çıkarılan kullanıcı token süresi dolmadan da erişimini kaybeder.
-- Şifreler `PasswordHasher<User>` ile hash'lenir.
-- İlk Admin, başlangıçta yapılandırmadan seed edilir.
-- Yetki politikaları: varsayılan olarak **her endpoint giriş ister** (fallback policy); `AdminOnly` yalnızca Admin içindir.
-- **Cihaz erişimi tek bir yerde kontrol edilir:** `/devices/{deviceId}/...` altındaki tüm endpoint'ler, route'taki `deviceId`'yi çözen ortak bir endpoint filtresinden geçer (Admin → izin; User → cihazın `site_id`'si üyelikleri arasında mı; değilse 404). Slice'lar bu kontrolü tekrar yazmaz, unutamaz.
-- Bir entegrasyon testi uygulamadaki tüm `/devices/{deviceId}` route'larını tarar ve yabancı bir kullanıcı için hepsinin 404 döndüğünü doğrular. Yeni eklenen bir endpoint de otomatik olarak bu testin kapsamına girer.
-- **Önceden kayıt:** Admin `POST /devices` ile cihazı mahaliyle birlikte kaydeder. İlk MQTT mesajındaki upsert yalnızca `is_online` ve `last_seen_at`'i günceller; `site_id` ve `name`'e dokunmaz.
-- **Mahalsiz cihazlar:** Önceden kaydedilmemiş bir cihaz ilk mesajla otomatik kaydolur, `site_id`'si boştur ve yalnızca Admin görür. Rastgele bir cihaz kimsenin panelinde görünmez.
-- **Mahal içi roller sonradan nasıl eklenir:** `site_members`'a `role` kolonu (varsayılan `Member`) eklenir; erişim filtresi "üye mi?" yerine "rolü yeterli mi?" diye bakar. Mevcut veri ve endpoint'ler bozulmaz.
-- SignalR: token `access_token` query parametresiyle gelir; `JwtBearerEvents.OnMessageReceived` ile okunur.
-- Scalar'da OAuth2 şeması seçili gelir; Development'ta seed admin bilgileri önceden doldurulur. "Authorize" token'ı alır ve isteklere kendisi ekler.
-- **ESP32 ve simülatör JWT kullanmaz.** Broker'a kendi MQTT kullanıcı adı ve şifresiyle bağlanırlar.
-- **Keycloak'a geçiş yolu:** `JwtOptions.Authority` ayarlanır ve `Auth/Token` slice'ı kaldırılır; istemciler aynı formatta Keycloak'ın token URL'ini kullanır. Diğer endpoint'ler değişmez.
+- `POST /auth/token` (OAuth2 password grant) → a JWT signed with HMAC-SHA256. Claims: `sub`, `name`, `role` (`Admin`/`User`), `exp`. Lifetime: 8 hours (configurable).
+- **The site list is not put into the token.** Access is checked against the database on every request; that way a user removed from a site loses access even before their token expires.
+- Passwords are hashed with `PasswordHasher<User>`.
+- The first Admin is seeded from configuration at startup.
+- Authorization policies: by default **every endpoint requires login** (fallback policy); `AdminOnly` is for Admins only.
+- **Device access is checked in one place:** all endpoints under `/devices/{deviceId}/...` go through a shared endpoint filter that resolves the `deviceId` in the route (Admin → allowed; User → is the device's `site_id` among their memberships; otherwise 404). Slices do not rewrite this check and cannot forget it.
+- An integration test scans every `/devices/{deviceId}` route in the application and verifies that all of them return 404 for a foreign user. Newly added endpoints are automatically covered by this test.
+- **Pre-registration:** An Admin registers the device together with its site via `POST /devices`. The upsert on the first MQTT message only updates `is_online` and `last_seen_at`; it does not touch `site_id` or `name`.
+- **Devices without a site:** A device that was not pre-registered is registered automatically on its first message, with an empty `site_id`, and only Admins can see it. A random device never shows up in anyone's panel.
+- **How site roles can be added later:** add a `role` column (default `Member`) to `site_members`; the access filter checks "is the role sufficient?" instead of "is a member?". Existing data and endpoints do not break.
+- SignalR: the token arrives as the `access_token` query parameter and is read via `JwtBearerEvents.OnMessageReceived`.
+- In Scalar the OAuth2 scheme is preselected; in Development the seed admin credentials are prefilled. "Authorize" fetches the token and adds it to requests by itself.
+- **The ESP32 and the simulator do not use JWT.** They connect to the broker with their own MQTT username and password.
+- **Migration path to Keycloak:** set `JwtOptions.Authority` and remove the `Auth/Token` slice; clients use Keycloak's token URL in the same format. Other endpoints do not change.
 
-## 6. Gerçek zamanlı sözleşme (SignalR)
+## 6. Real-time contract (SignalR)
 
-Hub: `/hubs/live`. Bağlanan kullanıcı, üyesi olduğu **her mahalin grubuna otomatik** katılır (Admin ayrıca tüm cihazları gören `admins` grubuna). Event'ler cihazın mahal grubuna gönderilir. Üyelik değişirse istemci yeniden bağlanınca yeni gruplar geçerli olur.
+Hub: `/hubs/live`. A connecting user **automatically** joins the group of every site they are a member of (Admins additionally join the `admins` group, which sees all devices). Events are sent to the device's site group. If membership changes, the new groups take effect when the client reconnects.
 
 | Event | Payload |
 |---|---|
-| `ReadingReceived` | Okuma DTO'su |
+| `ReadingReceived` | Reading DTO |
 | `ActuatorStateChanged` | `{deviceId, pumpOn, valveOpen, irrigating, at}` |
-| `CommandUpdated` | Komut DTO'su (durum değiştiğinde) |
+| `CommandUpdated` | Command DTO (when its status changes) |
 | `DeviceStatusChanged` | `{deviceId, isOnline, at}` |
-| `AlertRaised` / `AlertResolved` / `AlertAcknowledged` | Uyarı DTO'su |
+| `AlertRaised` / `AlertResolved` / `AlertAcknowledged` | Alert DTO |
 
-Ayrıntılar, örnek akış ve TypeScript istemcisi: [docs/realtime.md](docs/realtime.md).
+Details, an example flow and a TypeScript client: [docs/realtime.md](docs/realtime.md).
 
-## 7. Veri modeli
+## 7. Data model
 
 - **User:** Id, Username, PasswordHash, Role (`Admin`/`User`), CreatedAt
 - **Site:** Id, Name, CreatedAt
-- **SiteMember:** SiteId, UserId, AddedAt. PK `(SiteId, UserId)`. Rol kolonu şimdilik yok.
-- **Device:** Id (string, ör. `node1`), Name, **SiteId?** (null = mahalsiz; mahal silinirse null olur), IsOnline, LastSeenAt
-  - Cihaz başka mahale taşınırsa geçmiş verisi cihazla birlikte gider.
+- **SiteMember:** SiteId, UserId, AddedAt. PK `(SiteId, UserId)`. No role column for now.
+- **Device:** Id (string, e.g. `node1`), Name, **SiteId?** (null = no site; becomes null if the site is deleted), IsOnline, LastSeenAt
+  - If a device moves to another site, its history moves with it.
 - **Reading** (hypertable): DeviceId, ReceivedAt, DeviceTs, LevelPct, LevelCm, TurbidityNtu, Ph, WaterTempC?, Raining, SoilPct, FlowLpm, FlowTotalL, Rssi
-  - PK: `(DeviceId, ReceivedAt)`. Ayrı Id yok (bkz. TimescaleDB kullanımı).
-- **Device** ayrıca cihazın son bildirdiği eyleyici durumunu tutar: PumpOn, ValveOpen, Irrigating, StateReportedAt.
-- **DeviceCommand:** Id, DeviceId, Action, DurationS?, Source (Manual/Rule), RequestedBy?, Reason? (kuralın gerekçesi), Status (Sent/Accepted/Rejected/Completed/Expired), StatusReason?, CreatedAt, UpdatedAt. Komut geçmişi ve denetim izi bu tablodadır (ayrı bir ActuatorEvent tablosu yerine).
-- **DeviceSettings:** DeviceId, PhMin, PhMax, TurbidityMaxNtu, LevelMinPct, SoilDryPct, SoilWetPct, IrrigationDurationS, IrrigationCooldownS, PumpMaxS, AutoIrrigation, UpdatedAt, UpdatedBy. Satır yoksa varsayılanlar geçerlidir (pH 6–8.5, bulanıklık ≤25, seviye ≥%15, toprak %30/%60, 60 sn sulama, 10 dk bekleme, pompa ≤300 sn).
+  - PK: `(DeviceId, ReceivedAt)`. No separate Id (see TimescaleDB usage).
+- **Device** also holds the actuator state last reported by the device: PumpOn, ValveOpen, Irrigating, StateReportedAt.
+- **DeviceCommand:** Id, DeviceId, Action, DurationS?, Source (Manual/Rule), RequestedBy?, Reason? (the rule's rationale), Status (Sent/Accepted/Rejected/Completed/Expired), StatusReason?, CreatedAt, UpdatedAt. Command history and the audit trail live in this table (instead of a separate ActuatorEvent table).
+- **DeviceSettings:** DeviceId, PhMin, PhMax, TurbidityMaxNtu, LevelMinPct, SoilDryPct, SoilWetPct, IrrigationDurationS, IrrigationCooldownS, PumpMaxS, AutoIrrigation, UpdatedAt, UpdatedBy. If there is no row, defaults apply (pH 6–8.5, turbidity ≤25, level ≥15%, soil 30%/60%, 60 s irrigation, 10 min cooldown, pump ≤300 s).
 - **Alert:** Id, DeviceId, Type, Severity, Message, RaisedAt, AcknowledgedAt?, AcknowledgedBy?
 
-**Hacim:** 10 saniyede bir okuma, cihaz başına günde yaklaşık 8.6 bin, yılda yaklaşık 3.1 milyon satır.
+**Volume:** one reading every 10 seconds, about 8.6 thousand per device per day, about 3.1 million rows per year.
 
-### TimescaleDB kullanımı
+### TimescaleDB usage
 
-| Konu | Karar |
+| Topic | Decision |
 |---|---|
-| Hypertable | **Yalnızca `readings`.** Zaman kolonu `received_at` (`timestamptz`), chunk aralığı 1 gün. Diğer tablolar küçük, normal tablo kalır. |
-| Birincil anahtar | Hypertable'da benzersiz indeks zaman kolonunu içermek zorunda. PK: `(device_id, received_at)`. Ayrı `Id` kolonu yok. Aynı cihaz için birebir aynı zaman damgalı ikinci satır `ON CONFLICT DO NOTHING` ile atlanır. **Not:** Zaman damgası sunucunun alış zamanı olduğu için MQTT QoS 1 tekrarları farklı zamanla gelir ve bunu elemez. Bu nadir durum en fazla fazladan bir örnek demek; kabul edildi. |
-| Yabancı anahtarlar | Başka tablolardan `readings`'e FK yok. `readings.device_id → devices.id` FK'si var. |
-| Geçmiş sorguları | Ham okumalar `/readings` endpoint'inden okunur. `/readings/aggregate` için `1m` ham tablodan `time_bucket` ile, `15m` ve `1h` ise **continuous aggregate**'lerden (`readings_15m`, `readings_1h`) okunur. Her bucket'ta ortalama, min ve max; yağmur için "yağdı mı" (bool_or). |
-| Continuous aggregate yenileme | `add_continuous_aggregate_policy`, birkaç dakikada bir. Gerçek zamanlı toplama (real-time aggregation) açık; son dakikalar da sonuçta görünür. |
-| Geriye dönük veri | Gerçek zamanlı gelen telemetri aggregate'lerde anında görünür. Geçmişe yazılan veri (backfill) ise ancak bir sonraki yenilemede görünür (15m: ≤5 dk, 1h: ≤30 dk). Gerekirse `CALL refresh_continuous_aggregate(...)` ile hemen yenilenir; entegrasyon testi de bunu yapar. |
-| Sıkıştırma | 7 günden eski chunk'lar sıkıştırılır (`segmentby = device_id`). |
-| Saklama | Ham veri **90 gün**, aggregate'ler **süresiz** tutulur. Uzun vadeli grafikler aggregate'lerden çizilir. Süreler yapılandırmayla değişebilir. |
-| EF Core ile ilişki | EF tabloları ve normal şemayı yönetir. Hypertable, continuous aggregate ve politikalar **migration içinde ham SQL** (`migrationBuilder.Sql`) ile kurulur. Aggregate'ler EF'te keyless entity olarak view'a eşlenir. |
-| Toplu sorgular | Bucket sorguları LINQ ile değil, `FromSql` / `SqlQuery` ile yazılır (`time_bucket` EF'in bildiği bir fonksiyon değil). |
-| CSV dışa aktarımı | Büyük aralıklar için akış (streaming) ile yazılır, bellekte biriktirilmez. |
-| Lisans | Sıkıştırma ve continuous aggregate özellikleri Timescale License kapsamında; kendi sunucumuzda kullanım ücretsiz. Docker'da tam sürümü içeren `timescale/timescaledb` imajı kullanılır (Apache-only `-oss` imajı değil). |
+| Hypertable | **Only `readings`.** Time column `received_at` (`timestamptz`), chunk interval 1 day. The other tables are small and stay regular tables. |
+| Primary key | A unique index on a hypertable must include the time column. PK: `(device_id, received_at)`. No separate `Id` column. A second row for the same device with the exact same timestamp is skipped with `ON CONFLICT DO NOTHING`. **Note:** Because the timestamp is the server receive time, MQTT QoS 1 duplicates arrive with different times and this does not filter them. This rare case means at most one extra sample; accepted. |
+| Foreign keys | No FKs from other tables to `readings`. There is an FK `readings.device_id → devices.id`. |
+| History queries | Raw readings are read from the `/readings` endpoint. For `/readings/aggregate`, `1m` is read from the raw table with `time_bucket`, while `15m` and `1h` are read from **continuous aggregates** (`readings_15m`, `readings_1h`). Average, min and max per bucket; for rain, "did it rain" (bool_or). |
+| Continuous aggregate refresh | `add_continuous_aggregate_policy`, every few minutes. Real-time aggregation is enabled, so the last few minutes also show up in results. |
+| Backfilled data | Telemetry arriving in real time shows up in the aggregates immediately. Data written into the past (backfill), however, only shows up at the next refresh (15m: ≤5 min, 1h: ≤30 min). If needed, `CALL refresh_continuous_aggregate(...)` refreshes immediately; the integration test does this too. |
+| Compression | Chunks older than 7 days are compressed (`segmentby = device_id`). |
+| Retention | Raw data is kept for **90 days**, aggregates **indefinitely**. Long-term charts are drawn from the aggregates. The periods are configurable. |
+| Relationship with EF Core | EF manages the tables and the regular schema. The hypertable, continuous aggregates and policies are set up with **raw SQL in migrations** (`migrationBuilder.Sql`). Aggregates are mapped in EF as keyless entities on views. |
+| Bucket queries | Bucket queries are written with `FromSql` / `SqlQuery`, not LINQ (`time_bucket` is not a function EF knows). |
+| CSV export | Large ranges are written via streaming, not buffered in memory. |
+| License | Compression and continuous aggregates are covered by the Timescale License; using them on our own server is free. In Docker the `timescale/timescaledb` image with the full feature set is used (not the Apache-only `-oss` image). |
 
-`actuator_events` ve `alerts` da zamana bağlı, ama hacimleri küçük. Normal tablo + `(device_id, at)` indeksi yeterli. Gerekirse ileride hypertable'a çevrilebilir.
+`actuator_events` and `alerts` are also time-based, but their volume is small. A regular table + a `(device_id, at)` index is enough. They can be converted to hypertables later if needed.
 
-## 8. Kurallar
+## 8. Rules
 
-Kurallar saf fonksiyon olarak yazılır: `(okuma, ayarlar, son durum, şimdi) → karar`. Testlerin büyük kısmı burada olur.
+Rules are written as pure functions: `(reading, settings, last state, now) → decision`. Most of the tests live here.
 
-- **Sulama** (`Features/Rules/IrrigationRule.cs`, her kaydedilen okumada çalışır):
-  - `SoilPct < SoilDryPct` ise `irrigate` gönderilir (`durationS` = `IrrigationDurationS`). Komut manuel komutla aynı yoldan gider; kaynağı `Rule`, gerekçesi ("soil 22% < 30%") kaydedilir.
-  - Kural kendi başlattığı sulamayı `SoilPct ≥ SoilWetPct` olunca `stop` ile erken bitirir (histerezisin üst sınırı). Kullanıcının elle başlattığı sulamaya dokunmaz.
-  - Şu durumlarda sulama **yapılmaz**: otomatik sulama kapalı, yanıt bekleyen bir komut var, sulama zaten sürüyor, yağmur yağıyor, depo `LevelMinPct` altında, su kalitesi kötü, ya da son otomatik sulamadan beri `IrrigationCooldownS` dolmadı.
-  - Bekleme süresi, sonucu ne olursa olsun son otomatik `irrigate` komutundan sayılır. Böylece cihaz sürekli reddetse bile her okumada yeni komut gönderilmez.
-- **Su kalitesi:** pH aralık dışında ya da bulanıklık limit üstündeyse otomatik sulama yapılmaz ve `WaterQualityBad` uyarısı açılır. Cihaz da kendi tarafında sulamayı engeller (çift koruma). Kirli su depoya girebildiği için uyarı mesajı kullanıcıyı depoyu kontrol etmeye yönlendirmeli.
-- **Uyarılar** (`Features/Alerts/AlertRule.cs`, saf fonksiyon):
+- **Irrigation** (`Features/Rules/IrrigationRule.cs`, runs on every stored reading):
+  - If `SoilPct < SoilDryPct`, `irrigate` is sent (`durationS` = `IrrigationDurationS`). The command goes through the same path as a manual command; its source is `Rule` and its rationale ("soil 22% < 30%") is recorded.
+  - The rule ends an irrigation it started itself early with `stop` once `SoilPct ≥ SoilWetPct` (the upper bound of the hysteresis). It does not touch irrigation started manually by a user.
+  - Irrigation is **not** done when: auto irrigation is off, a command is awaiting a response, irrigation is already running, it is raining, the tank is below `LevelMinPct`, the water quality is bad, or `IrrigationCooldownS` has not passed since the last automatic irrigation.
+  - The cooldown counts from the last automatic `irrigate` command regardless of its outcome. That way, even if the device keeps rejecting, a new command is not sent on every reading.
+- **Water quality:** If pH is out of range or turbidity is above the limit, no automatic irrigation happens and a `WaterQualityBad` alert opens. The device also blocks irrigation on its side (double protection). Because dirty water can enter the tank, the alert message should direct the user to check the tank.
+- **Alerts** (`Features/Alerts/AlertRule.cs`, pure function):
 
-  | Tip | Önem | Açılır | Kendiliğinden kapanır |
+  | Type | Severity | Opens | Closes automatically |
   |---|---|---|---|
-  | `WaterQualityBad` | Warning | pH aralık dışı ya da bulanıklık limit üstü | pH aralığın 0.1 içinde ve bulanıklık limitin %90'ının altında |
-  | `TankLow` | Warning | Depo `LevelMinPct` altında | Depo `LevelMinPct + 5` üstünde |
-  | `DeviceOffline` | Critical | `status = offline` (LWT ya da temiz kapanış) | Cihaz yeniden online |
+  | `WaterQualityBad` | Warning | pH out of range or turbidity above the limit | pH within 0.1 inside the range and turbidity below 90% of the limit |
+  | `TankLow` | Warning | Tank below `LevelMinPct` | Tank above `LevelMinPct + 5` |
+  | `DeviceOffline` | Critical | `status = offline` (LWT or clean shutdown) | Device back online |
 
-  - **Tekrar bastırma:** Bir cihazda aynı tipte en fazla bir açık uyarı olur (veritabanında filtreli benzersiz indeks).
-  - **Otomatik kapanma (karar):** Sebep ortadan kalkınca uyarı kendiliğinden kapanır. Kapanma eşiği açılmadan biraz sıkı tutulur (histerezis), böylece eşik etrafında gidip gelen bir değer uyarıyı sürekli açıp kapatmaz.
-  - **Onaylama** yalnızca "görüldü" kaydıdır, uyarıyı kapatmaz.
-  - **Telemetri kesilmesi:** Ayrı bir "60 sn telemetri gelmedi" kontrolü yok. Ağ kopmasını broker keep-alive (15 sn × 1.5) ile algılayıp LWT yayınladığı için `DeviceOffline` zaten açılıyor.
+  - **Deduplication:** A device has at most one open alert of each type (filtered unique index in the database).
+  - **Auto-close (decision):** When the cause goes away, the alert closes by itself. The closing threshold is kept slightly stricter than the opening one (hysteresis), so a value hovering around the threshold does not keep opening and closing the alert.
+  - **Acknowledging** is only a "seen" record; it does not close the alert.
+  - **Telemetry gaps:** There is no separate "no telemetry for 60 s" check. The broker detects network drops via keep-alive (15 s × 1.5) and publishes the LWT, so `DeviceOffline` already opens.
 
-## 9. Cihaz simülatörü
+## 9. Device simulator
 
-`tools/RainHarvest.DeviceSimulator`: ESP32 gibi davranan bir .NET konsol uygulaması.
+`tools/RainHarvest.DeviceSimulator`: a .NET console app that behaves like an ESP32.
 
-- Telemetriyi 10 saniyede bir gönderir. Aralık ayarlanabilir; hızlandırılmış mod vardır.
-- Bağlanırken LWT (`offline`) tanımlar, bağlanınca `online` yayınlar.
-- Firmware'in yapması gerekeni `DeviceController` sınıfında taklit eder (`docs/mqtt.md`): `cmd` ve `config` dinler, sulama sırasını ve pompa/valf kilitlemesini uygular, güvenlik sınırlarına aykırı komutları reddeder, her değişiklikte retained `state` yayınlar.
-- Fizik: 200 L depo, sulamada 4 L/dk akış; depo seviyesi düşer, toprak nemi artar, `flowTotalL` sayacı ilerler. Süreler simülasyon zamanındadır (`--speed`).
-- **Senaryolar** (`--scenario`): `normal` (saatlik sağanak), `rain` (sürekli yağmur), `drought` (yağmur yok, toprak hızlı kurur: backend otomatik sular), `bad-water` (pH ~5.2, bulanıklık ~60: sulama engellenir), `flaky` (bağlantı ~45 sn'de bir LWT ile kopar, 10 sn sonra döner)
-- Birden fazla cihaz: `--devices node1,node2`
-- Hem backend'in uçtan uca testinde hem de panel ekibinin donanımsız geliştirmesinde kullanılır.
+- Sends telemetry every 10 seconds. The interval is configurable; there is an accelerated mode.
+- Sets an LWT (`offline`) when connecting and publishes `online` once connected.
+- Mimics what the firmware must do in the `DeviceController` class (`docs/mqtt.md`): listens to `cmd` and `config`, applies the irrigation sequence and the pump/valve interlock, rejects commands that violate the safety limits, and publishes a retained `state` on every change.
+- Physics: 200 L tank, 4 L/min flow during irrigation; the tank level drops, soil moisture rises, and the `flowTotalL` counter advances. Durations are in simulation time (`--speed`).
+- **Scenarios** (`--scenario`): `normal` (hourly showers), `rain` (constant rain), `drought` (no rain, soil dries quickly: the backend irrigates automatically), `bad-water` (pH ~5.2, turbidity ~60: irrigation is blocked), `flaky` (the connection drops via LWT every ~45 s and returns after 10 s)
+- Multiple devices: `--devices node1,node2`
+- Used both for the backend's end-to-end tests and for the panel team's hardware-free development.
 
 ## 10. Docker
 
-`docker-compose.yml`:
+`docker-compose.yml` in the **repository root** (it covers the whole project, panel included):
 
-| Servis | İmaj | Port | Not |
+| Service | Image | Port | Note |
 |---|---|---|---|
-| `db` | `timescale/timescaledb` (PostgreSQL 17, sabit sürüm etiketiyle) | 5432 | Volume'da kalıcı. Healthcheck: `pg_isready` |
-| `mosquitto` | `eclipse-mosquitto:2` | 1883 | Parola dosyalı, anonim erişim kapalı |
-| `api` | yerel Dockerfile | 8080 | Profil: `full` |
-| `simulator` | yerel Dockerfile | — | Profil: `full` |
+| `db` | `timescale/timescaledb` (PostgreSQL 17, with a pinned version tag) | 5432 | Persistent in a volume. Healthcheck: `pg_isready` |
+| `mosquitto` | `eclipse-mosquitto:2` | 1883 | Password file, anonymous access disabled |
+| `api` | `backend/src/RainHarvest.Api/Dockerfile` | 5255 → 8080 | Profiles: `full`, `backend` |
+| `simulator` | `backend/tools/RainHarvest.DeviceSimulator/Dockerfile` | — | Profiles: `full`, `backend` |
+| `web` | `frontend/Dockerfile` (Vite build → nginx) | 8080 → 80 | Profile: `full`. nginx proxies `/api` and `/hubs` to `api`, so the panel and the API share one origin (no CORS) |
 
-- **Günlük geliştirme:** `docker compose up mosquitto` + API'yi IDE'den çalıştırmak (debug için).
-- **Tam demo veya panel ekibi için:** `docker compose --profile full up` ile her şey ayağa kalkar.
-- Günlük geliştirme artık `docker compose up db mosquitto` ile başlar.
-- Migration'lar API başlarken **yalnızca Development'ta** otomatik uygulanır. Diğer ortamlarda `dotnet ef database update` ya da migration bundle ile uygulanır.
-- `api` servisi `db` healthcheck'i geçmeden başlamaz (`depends_on: condition: service_healthy`).
-- Yerel Mosquitto TLS'siz çalışır (1883). HiveMQ Cloud TLS ile (8883). Fark yalnızca `MqttOptions` ayarında.
+- **Backend development:** `docker compose up -d db mosquitto` + running the API from the IDE (for debugging).
+- **Panel development:** `docker compose --profile backend up -d` + `npm run dev` in `frontend/` (hot reload on :5173; the API allows this origin via CORS).
+- **Full demo:** `docker compose --profile full up -d --build` brings everything up; the panel is on http://localhost:8080.
+- Migrations are applied automatically on API startup **only in Development**. In other environments they are applied with `dotnet ef database update` or a migration bundle.
+- The `api` service does not start until the `db` healthcheck passes (`depends_on: condition: service_healthy`).
+- The local Mosquitto runs without TLS (1883). HiveMQ Cloud with TLS (8883). The only difference is the `MqttOptions` setting.
 
-## 11. Test stratejisi
+## 11. Test strategy
 
-| Seviye | Ne | Araç |
+| Level | What | Tool |
 |---|---|---|
-| Birim | Kurallar, payload doğrulama, rol politikaları, token üretimi | xUnit |
-| Entegrasyon | HTTP endpoint'leri + gerçek TimescaleDB + gerçek Mosquitto: mesaj yayınla, API'den oku. Bucket sorguları ve continuous aggregate'ler burada test edilir (EF InMemory ya da SQLite bunları taklit edemez) | WebApplicationFactory + Testcontainers. Konteynerler test koleksiyonu başına bir kez kalkar; her test kendi rastgele cihaz id'sini kullanır, bu yüzden testler arasında temizlik gerekmez |
-| Uçtan uca (elle) | Simülatör senaryoları + Scalar | docker compose |
+| Unit | Rules, payload validation, role policies, token generation | xUnit |
+| Integration | HTTP endpoints + real TimescaleDB + real Mosquitto: publish a message, read it from the API. Bucket queries and continuous aggregates are tested here (EF InMemory or SQLite cannot emulate them) | WebApplicationFactory + Testcontainers. Containers start once per test collection; each test uses its own random device id, so no cleanup is needed between tests |
+| End-to-end (manual) | Simulator scenarios + Scalar | docker compose |
 
-**Hedef:** Kurallar ve MQTT handler'ları kapsamlı test edilir. Basit CRUD endpoint'leri için birer mutlu yol (happy path) testi yeterli.
+**Goal:** Rules and MQTT handlers are tested thoroughly. One happy-path test each is enough for simple CRUD endpoints.
 
-## 12. Kilometre taşları
+## 12. Milestones
 
-Her biri **"bitti" tanımıyla** birlikte:
+Each with a **definition of done**:
 
-| | Kapsam | Bitti sayılması için |
+| | Scope | Done when |
 |---|---|---|
-| **M0** İskelet | Solution, projeler, `IEndpoint`/`IMqttHandler` altyapısı, DbContext + ilk migration (readings hypertable dahil), ProblemDetails, OpenAPI + Scalar, `/health` (DB + MQTT), docker-compose (TimescaleDB + Mosquitto), CI'sız `dotnet test` | `docker compose up db mosquitto` + `dotnet run` → migration uygulanır, `readings` bir hypertable olur, Scalar açılır, `/health` yeşil döner |
-| **M1** Telemetri uçtan uca | Contracts, IngestTelemetry, Devices (LWT), latest/history endpoint'leri, **simülatörün `normal` senaryosu** | Simülatör çalışırken `/devices/node1/readings/latest` canlı veri döner. Entegrasyon testi geçer |
-| **M2** Auth ve mahaller | Token endpoint'i, me, users, seed admin, Scalar OAuth2, sites, üyelikler, cihaz atama ve önceden kayıt (`POST /devices`), M1 endpoint'lerine cihaz erişim filtresi, simülatörsüz test verisi | Token'sız 401; User, Admin endpoint'inde 403. A kullanıcısı yalnızca kendi mahalinin cihazlarını görür, B'nin cihazı A'ya 404 döner; mahalsiz cihazı yalnızca Admin görür. Önceden kaydedilen cihaz ilk MQTT mesajından sonra doğrudan mahalinde görünür. Tüm `/devices/{deviceId}` route'larını tarayan test geçer |
-| **M3** Komutlar, ayarlar, kurallar | SendCommand (202/409), state işleme, settings + retained config, sulama ve kalite kuralları, simülatörün cmd/config desteği ve senaryoları | `drought` senaryosunda backend pompayı otomatik çalıştırır. Kural birim testleri geçer |
-| **M4** Uyarılar ve canlı veri | Alerts, tekrar bastırma, SignalR hub, `docs/realtime.md` | `bad-water` senaryosunda uyarı kaydedilir, `AlertRaised` SignalR event'i görülür ve uyarı `/alerts`'te listelenir |
-| **M5** Analiz ve teslim | CSV export, `full` docker profili, README (kurulum, panel ekibi için rehber) | Panel ekibi yalnızca README ile sistemi kendi makinesinde ayağa kaldırabilir |
-| **M6** Production (VPS) | `docker-compose.prod.yml` (Caddy, API, TimescaleDB, Mosquitto); Production yapılandırması ve sunucudaki `.env`'den sırlar; demo verisi ve Scalar kapalı (Scalar istenirse ayarla açılır); Mosquitto TLS (8883) + CA/sertifika üretim scripti; `/auth/token`'a IP başına rate limit (Caddy arkasında gerçek istemci IP'si için forwarded headers); Docker log boyutu sınırı; `pg_dump` yedekleme scripti ve geri yükleme notu (TimescaleDB pre/post restore); `DEPLOY.md` (DNS, güvenlik duvarı 22/80/443/8883, ilk kurulum, güncelleme, yedekleme); `docs/mqtt.md`'ye production bağlantısı ve CA | Temiz bir VPS'te `DEPLOY.md` adımlarıyla: HTTPS'ten giriş yapılır, gerçek ESP32 ya da simülatör 8883/TLS ile bağlanıp veri gönderir, şifresiz 1883 ve 5432 dışarıdan erişilemez, token endpoint'i rate limit'e takılır, yedek alınıp geri yüklenebilir |
+| **M0** Skeleton | Solution, projects, `IEndpoint`/`IMqttHandler` infrastructure, DbContext + first migration (including the readings hypertable), ProblemDetails, OpenAPI + Scalar, `/health` (DB + MQTT), docker-compose (TimescaleDB + Mosquitto), `dotnet test` without CI | `docker compose up db mosquitto` + `dotnet run` → migrations are applied, `readings` becomes a hypertable, Scalar opens, `/health` is green |
+| **M1** Telemetry end to end | Contracts, IngestTelemetry, Devices (LWT), latest/history endpoints, **the simulator's `normal` scenario** | While the simulator runs, `/devices/node1/readings/latest` returns live data. The integration test passes |
+| **M2** Auth and sites | Token endpoint, me, users, seed admin, Scalar OAuth2, sites, memberships, device assignment and pre-registration (`POST /devices`), device access filter on the M1 endpoints, simulator-free test data | 401 without a token; 403 for a User on an Admin endpoint. User A sees only their own site's devices, B's device returns 404 for A; only Admins see devices without a site. A pre-registered device appears directly in its site after its first MQTT message. The test scanning all `/devices/{deviceId}` routes passes |
+| **M3** Commands, settings, rules | SendCommand (202/409), state handling, settings + retained config, irrigation and quality rules, simulator support for cmd/config and scenarios | In the `drought` scenario the backend starts the pump automatically. Rule unit tests pass |
+| **M4** Alerts and live data | Alerts, deduplication, SignalR hub, `docs/realtime.md` | In the `bad-water` scenario an alert is stored, the `AlertRaised` SignalR event is seen and the alert is listed in `/alerts` |
+| **M5** Analytics and delivery | CSV export, the `full` docker profile, README (setup, guide for the panel team) | The panel team can bring the system up on their own machine using only the README |
+| **M6** Production (VPS) | `docker-compose.prod.yml` (Caddy, API, TimescaleDB, Mosquitto); Production configuration and secrets from the `.env` on the server; demo data and Scalar disabled (Scalar can be enabled via a setting); Mosquitto TLS (8883) + CA/certificate generation script; per-IP rate limit on `/auth/token` (forwarded headers for the real client IP behind Caddy); Docker log size limit; `pg_dump` backup script and restore note (TimescaleDB pre/post restore); `DEPLOY.md` (DNS, firewall 22/80/443/8883, initial setup, updates, backups); production connection and CA in `docs/mqtt.md` | On a clean VPS following the `DEPLOY.md` steps: login works over HTTPS, a real ESP32 or the simulator connects over 8883/TLS and sends data, plain 1883 and 5432 are not reachable from outside, the token endpoint hits the rate limit, and a backup can be taken and restored |
 
-**Panel ekibiyle eşgüdüm:** M0 sonunda OpenAPI taslağı paylaşılır. M1'den itibaren arkadaşın simülatörle gerçek veri görebilir.
+**Coordination with the panel team:** A draft OpenAPI is shared at the end of M0. From M1 on, the panel developer can see real data with the simulator.
 
-## 13. Riskler
+## 13. Risks
 
-| Risk | Etki | Önlem |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| ESP32 payload'ı plandan farklı çıkar | Ingest kırılır | `docs/mqtt.md` firmware ekibiyle erken onaylanır. Doğrulama hatası loglanır, mesaj atlanır, servis düşmez |
-| Kural salınımı (pompa sürekli açılıp kapanır) | Donanım yıpranır | Histerezis + cooldown + cihaz tarafında maksimum çalışma süresi |
-| Uyarı seli | Panel ve uyarı listesi gereksiz kayıtla dolar | Açık uyarı varken tekrar açılmaz |
-| MQTT kopması | Veri kaybı | Otomatik yeniden bağlanma, `/health`'te görünür. Kalıcı oturum (clean session = false) M3'te değerlendirilir |
-| Production'da TLS'li MQTT ilk kez denenecek | Demo günü cihazlar bağlanamaz | M6'da simülatör `--tls` ile VPS'e bağlanarak denenir; ESP32 ile bir kez gerçek deneme |
-| İnternete açık sunucu | Kaba kuvvet giriş denemesi, sızan geliştirme sırları | Production'da geliştirme sırları ve demo verisi yok; token endpoint'inde rate limit; yalnızca 22/80/443/8883 açık |
-| Tek sunucu, tek disk | Veri kaybı | Günlük `pg_dump`, yedeği sunucu dışına kopyalama talimatı |
-| EF Core Timescale nesnelerini bilmiyor | Migration'lar hypertable'ı bozabilir, bucket sorguları LINQ'e uymaz | Timescale nesneleri yalnızca ham SQL migration'larında; bucket sorguları `FromSql` ile. Entegrasyon testi `readings`'in hypertable olduğunu doğrular |
-| Ekip üyelerinin ortam kurulumu | Herkese PostgreSQL kurmak zahmetli | Veritabanı yalnızca docker-compose ile çalışır; yerel kurulum gerekmez |
-| Yeni bir endpoint'te erişim kontrolünün unutulması | Başka kullanıcının verisi sızar | Kontrol tek bir ortak filtrede; tüm `/devices/{deviceId}` route'larını tarayan test |
-| MQTT'de cihaz taklidi: her istemci her `rainwater/<id>/...` topic'ine yazabiliyor | Bir cihaz başkasının adına veri gönderebilir | **Bilinçli olarak kabul edildi** (okul projesi). Gerekirse: her cihaza id'siyle birlikte özel şifre, MQTT kullanıcı adı = cihaz id'si, broker ACL'i `rainwater/%u/#`. Backend tarafında değişiklik gerekmez |
-| JWT anahtarının sızması | Yetkisiz erişim | Anahtar user-secrets ve ortam değişkeninde tutulur, en az 256 bit |
+| The ESP32 payload turns out different from the plan | Ingest breaks | `docs/mqtt.md` is approved early with the firmware team. Validation errors are logged, the message is skipped, the service does not crash |
+| Rule oscillation (pump keeps switching on and off) | Hardware wear | Hysteresis + cooldown + maximum run time on the device |
+| Alert flood | The panel and the alert list fill up with noise | No new alert opens while one is open |
+| MQTT disconnection | Data loss | Automatic reconnect, visible in `/health`. A persistent session (clean session = false) is evaluated in M3 |
+| TLS MQTT will be tried for the first time in production | Devices cannot connect on demo day | In M6 the simulator is tested against the VPS with `--tls`; one real attempt with the ESP32 |
+| Internet-facing server | Brute-force login attempts, leaked development secrets | No development secrets or demo data in production; rate limit on the token endpoint; only 22/80/443/8883 open |
+| Single server, single disk | Data loss | Daily `pg_dump`, instructions for copying backups off the server |
+| EF Core does not know Timescale objects | Migrations may break the hypertable, bucket queries do not fit LINQ | Timescale objects only in raw SQL migrations; bucket queries with `FromSql`. The integration test verifies that `readings` is a hypertable |
+| Environment setup for team members | Installing PostgreSQL for everyone is a hassle | The database runs only via docker-compose; no local installation needed |
+| Forgetting the access check on a new endpoint | Another user's data leaks | The check lives in one shared filter; a test scans all `/devices/{deviceId}` routes |
+| Device spoofing over MQTT: every client can write to every `rainwater/<id>/...` topic | A device can send data on behalf of another | **Accepted deliberately** (school project). If needed: a dedicated password for each device along with its id, MQTT username = device id, broker ACL `rainwater/%u/#`. No backend change required |
+| JWT key leak | Unauthorized access | The key is kept in user-secrets and environment variables, at least 256 bits |
 
-## 14. Açık noktalar
+## 14. Open points
 
-- M6 için: alan adı (HTTPS için gerekli; ücretsiz alt alan adı da olur), panelin aynı sunucudan sunulup sunulmayacağı, VPS'in işletim sistemi ve RAM'i
+- For M6: a domain name (required for HTTPS; a free subdomain also works), whether the panel will be served from the same server, the VPS's operating system and RAM
 
-- Firmware ekibinin `docs/mqtt.md`'deki kesinleşen `cmd`/`state`/`config` sözleşmesini onaylaması; `DeviceControllerTests` beklenen davranışı gösteriyor
-- Yeniden bağlanmada kalıcı MQTT oturumu kullanılıp kullanılmayacağı (M3)
-- Cihaz id'si fabrikada mı yüklenecek, MAC'ten mi türetilecek (firmware ekibi). MAC seçilirse `esp_efuse_mac_get_default` kullanılmalı, bayt sırası kutudaki etiketle aynı olmalı
+- The firmware team approving the finalized `cmd`/`state`/`config` contract in `docs/mqtt.md`; `DeviceControllerTests` shows the expected behavior
+- Whether to use a persistent MQTT session on reconnect (M3)
+- Whether the device id will be flashed at the factory or derived from the MAC (firmware team). If MAC is chosen, `esp_efuse_mac_get_default` should be used, and the byte order must match the label on the box
 
-## 15. Mevcut durum
+## 15. Current status
 
-**M5'in Docker kısmı tamamlandı** (2026-11-22):
-- `docker compose --profile full up -d --build` ile API, simülatör, TimescaleDB ve Mosquitto tek komutla kalkıyor; .NET kurulumu gerekmiyor. API Docker'da da `http://localhost:5255`'te.
-- Development'ta demo verisi: `demo` kullanıcısı, "Demo Ev" mahali, içinde `node1` ve `node2` (`Seed:DemoData`). Admin ve normal kullanıcı görünümü ilk açılışta denenebiliyor.
-- Panel geliştiricisi için [README.md](README.md): kurulum, giriş bilgileri, bağlanma örneği, senaryo değiştirme, sorun giderme.
-- CORS, SignalR JS istemcisi için `AllowCredentials` ile düzeltildi (negotiate credentials'la yapılıyor).
-- Boş veritabanıyla sıfırdan kurulum doğrulandı: migration'lar ve seed, `demo` ile giriş, cihazlar online, CORS, **gerçek WebSocket ile SignalR** (`ReadingReceived` geldi).
-- M5'te kalan: CSV dışa aktarımı.
+**The Docker part of M5 is done** (2026-11-22):
+- `docker compose --profile full up -d --build` brings up the API, simulator, TimescaleDB and Mosquitto with a single command; no .NET installation needed. In Docker the API is also at `http://localhost:5255`.
+- Demo data in Development: the `demo` user, the "Demo Ev" site, with `node1` and `node2` in it (`Seed:DemoData`). Both the admin and regular user views can be tried on first launch.
+- [README.md](README.md) for the panel developer: setup, login credentials, connection example, changing scenarios, troubleshooting.
+- CORS fixed with `AllowCredentials` for the SignalR JS client (negotiate is done with credentials).
+- Setup from scratch with an empty database verified: migrations and seed, login as `demo`, devices online, CORS, **SignalR over a real WebSocket** (`ReadingReceived` arrived).
+- Remaining for M5: CSV export.
 
-**M4 tamamlandı** (2026-11-22):
-- Uyarılar: `WaterQualityBad`, `TankLow`, `DeviceOffline`; tekrar bastırma, histerezisli otomatik kapanma, onaylama. `GET /alerts`, `POST /alerts/{id}/ack`.
-- SignalR hub `/hubs/live`: kullanıcı yalnızca kendi mahallerinin olaylarını alır. Olaylar: `ReadingReceived`, `DeviceStatusChanged`, `ActuatorStateChanged`, `CommandUpdated`, `AlertRaised`/`Resolved`/`Acknowledged`. Sözleşme [docs/realtime.md](docs/realtime.md)'de.
-- Olaylar uygulama içi domain event'leriyle taşınıyor; uyarılar ve SignalR aynı olayları dinliyor, birbirini tanımıyor.
-- CORS yapılandırmayla eklendi.
-- **Hata düzeltmesi:** Cihaz erişim filtresi, handler'da `deviceId` adlı query parametresi olsa da devreye girip `GET /alerts?deviceId=` isteğine 404 dönüyordu. Artık yalnızca `{deviceId}` route'ta varsa çalışıyor; regresyon testi eklendi.
-- Gerçek ortamda doğrulandı: `bad-water` cihazı furkan'ın evinde `WaterQualityBad` uyarısı açtı, arkadaşın görmedi. Hub negotiate isteği query token'la 200, token'sız 401. CORS yalnızca izinli origin'e izin veriyor.
+**M4 done** (2026-11-22):
+- Alerts: `WaterQualityBad`, `TankLow`, `DeviceOffline`; deduplication, auto-close with hysteresis, acknowledgement. `GET /alerts`, `POST /alerts/{id}/ack`.
+- SignalR hub `/hubs/live`: a user only receives events from their own sites. Events: `ReadingReceived`, `DeviceStatusChanged`, `ActuatorStateChanged`, `CommandUpdated`, `AlertRaised`/`Resolved`/`Acknowledged`. Contract in [docs/realtime.md](docs/realtime.md).
+- Events are carried by in-process domain events; alerts and SignalR listen to the same events and do not know about each other.
+- CORS added via configuration.
+- **Bug fix:** The device access filter kicked in even when a handler had a query parameter named `deviceId`, returning 404 for `GET /alerts?deviceId=`. It now runs only when `{deviceId}` is in the route; a regression test was added.
+- Verified in a real environment: a `bad-water` device in furkan's home site opened a `WaterQualityBad` alert, and the teammate did not see it. The hub negotiate request returns 200 with a query token and 401 without one. CORS only allows permitted origins.
 
-**M3 tamamlandı** (2026-11-22):
-- `cmd`, `state` ve `config` sözleşmesi kesinleşti ([docs/mqtt.md](docs/mqtt.md)).
-- Komutlar: `POST /devices/{id}/commands` (202), geçmiş ve tek komut sorgusu. Cihazın `state` yanıtı komut durumunu ileri taşır; 30 sn yanıtsız komut `Expired` olur.
-- Ayarlar: `GET`/`PUT /devices/{id}/settings`. Değişince ve cihaz her online olduğunda retained `config` yayınlanır.
-- Sulama kuralı saf fonksiyon olarak yazıldı ve uygulama içi `TelemetryReceived` olayıyla tetikleniyor.
-- Simülatör firmware mantığını, fiziği ve 5 senaryoyu taklit ediyor.
-- Gerçek ortamda doğrulandı: `drought` cihazında toprak %29.8'e düşünce backend sulamayı başlattı (Sent → Accepted → Completed, 4 L su). `bad-water` cihazına otomatik komut gitmedi, elle gönderilen komutu cihaz `water_quality` ile reddetti. `flaky` cihazı LWT ile offline oldu ve geri geldi.
+**M3 done** (2026-11-22):
+- The `cmd`, `state` and `config` contract is finalized ([docs/mqtt.md](docs/mqtt.md)).
+- Commands: `POST /devices/{id}/commands` (202), history and single-command queries. The device's `state` response moves the command status forward; a command with no response for 30 s becomes `Expired`.
+- Settings: `GET`/`PUT /devices/{id}/settings`. A retained `config` is published when they change and every time the device comes online.
+- The irrigation rule is written as a pure function and triggered by the in-process `TelemetryReceived` event.
+- The simulator mimics the firmware logic, the physics and 5 scenarios.
+- Verified in a real environment: on the `drought` device, the backend started irrigation when the soil dropped to 29.8% (Sent → Accepted → Completed, 4 L of water). No automatic command went to the `bad-water` device; a manually sent command was rejected by the device with `water_quality`. The `flaky` device went offline via LWT and came back.
 
-**M2 tamamlandı** (2026-11-22):
-- JWT girişi (`/auth/token`, `/auth/me`), kullanıcılar, mahaller, üyelikler, cihaz önceden kaydı ve mahal ataması.
-- Her endpoint varsayılan olarak giriş istiyor. Açık olanlar: `/auth/token`, `/health`, `/system/info`, Development'ta OpenAPI ve Scalar.
-- Cihaz erişimi tek bir grup filtresinde: handler'ı `deviceId` parametresi alan her endpoint otomatik korunuyor. Filtre kapatılınca testlerin kırmızıya döndüğü elle doğrulandı.
-- İlk Admin `Seed:AdminUsername` / `Seed:AdminPassword` ayarından oluşturuluyor (Development: `admin` / `admin-dev-password`). Herhangi bir Admin varken tekrar oluşturulmuyor.
-- Kullanıcı adları büyük-küçük harf duyarsız; bilinmeyen kullanıcı ile yanlış şifre aynı süre ve aynı 401 ile yanıtlanıyor.
-- Cihaz adı `PUT /devices/{id}/name` ile değiştirilebiliyor (Admin); otomatik kaydolan cihazlar da böylece adlandırılıyor.
+**M2 done** (2026-11-22):
+- JWT login (`/auth/token`, `/auth/me`), users, sites, memberships, device pre-registration and site assignment.
+- Every endpoint requires login by default. The open ones: `/auth/token`, `/health`, `/system/info`, and OpenAPI and Scalar in Development.
+- Device access lives in a single group filter: every endpoint whose handler takes a `deviceId` parameter is protected automatically. Manually verified that the tests turn red when the filter is disabled.
+- The first Admin is created from the `Seed:AdminUsername` / `Seed:AdminPassword` settings (Development: `admin` / `admin-dev-password`). It is not recreated while any Admin exists.
+- Usernames are case-insensitive; an unknown user and a wrong password get the same response time and the same 401.
+- The device name can be changed with `PUT /devices/{id}/name` (Admin); auto-registered devices are named this way too.
 
-**M1 tamamlandı** (2026-11-22):
-- MQTT'den telemetri ve cihaz durumu alınıyor. Bilinmeyen cihazlar ilk mesajda otomatik kaydediliyor (ad = id).
-- Bozuk JSON, eksik alan ve fiziksel aralık dışı değerler loglanıp atlanıyor; servis durmuyor.
-- Cihaz zaman damgası 2024 öncesiyse (NTP senkronize değilse) yok sayılıyor.
-- Endpoint'ler: `/devices`, `/devices/{id}`, `/readings/latest`, `/readings` (sayfalı), `/readings/aggregate`.
-- `readings_15m` ve `readings_1h` continuous aggregate'leri, 7 günde columnstore sıkıştırması ve 90 günlük saklama politikası kuruldu. Migration geri alınıp yeniden uygulanarak test edildi.
-- Simülatör (`normal` senaryosu): her cihazın kendi bağlantısı, retained "offline" LWT'si ve hızlandırılabilir saati var. Ctrl+C ve SIGTERM'de "offline" yayınlayıp temiz kapanıyor.
-- MQTT sözleşmesi [docs/mqtt.md](docs/mqtt.md) dosyasında yazıldı.
+**M1 done** (2026-11-22):
+- Telemetry and device status are received over MQTT. Unknown devices are registered automatically on their first message (name = id).
+- Malformed JSON, missing fields and physically out-of-range values are logged and skipped; the service keeps running.
+- If the device timestamp is before 2024 (NTP not synced), it is ignored.
+- Endpoints: `/devices`, `/devices/{id}`, `/readings/latest`, `/readings` (paged), `/readings/aggregate`.
+- The `readings_15m` and `readings_1h` continuous aggregates, columnstore compression after 7 days and a 90-day retention policy were set up. Tested by rolling the migration back and reapplying it.
+- Simulator (`normal` scenario): each device has its own connection, a retained "offline" LWT and an accelerable clock. On Ctrl+C and SIGTERM it publishes "offline" and shuts down cleanly.
+- The MQTT contract was written in [docs/mqtt.md](docs/mqtt.md).
 
-**M0 iskeleti yazıldı** (2026-11-22):
-- .NET 10'da kalındı (LTS). .NET 11 paketleri yüklenmesin diye EF Core, OpenAPI ve test paketleri 10.0.x'e sabitlendi; `global.json` SDK 10'u seçer.
-- Şimdilik yalnızca `devices` ve `readings` tabloları var. Diğer tablolar ait oldukları kilometre taşında eklenecek.
-- Kolon ve tablo isimleri `EFCore.NamingConventions` ile snake_case.
+**M0 skeleton written** (2026-11-22):
+- Stayed on .NET 10 (LTS). EF Core, OpenAPI and test packages are pinned to 10.0.x so that .NET 11 packages don't get installed; `global.json` selects SDK 10.
+- For now there are only the `devices` and `readings` tables. The other tables will be added in the milestone they belong to.
+- Column and table names are snake_case via `EFCore.NamingConventions`.
 
-**Komutlar:**
+**Commands:**
 
 ```bash
-docker compose up -d db mosquitto
+docker compose up -d db mosquitto                  # from the repository root
 dotnet run --project src/RainHarvest.Api          # http://localhost:5255/scalar
 dotnet run --project tools/RainHarvest.DeviceSimulator -- --devices node1,node2 --interval 2 --speed 60
-dotnet test                                        # entegrasyon testleri Docker ister
+dotnet test                                        # integration tests require Docker
 ```

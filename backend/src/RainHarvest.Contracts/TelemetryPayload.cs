@@ -1,33 +1,52 @@
 namespace RainHarvest.Contracts;
 
 /// <summary>
-/// Body of <c>rainwater/{deviceId}/telemetry</c>, published by the device every ~10 s.
-/// All parameters without a default are required; unknown JSON fields are ignored.
+/// Body of <c>rainwater/{deviceId}/telemetry</c>, published by the device every 5–10 s.
+/// Only <paramref name="Rssi"/> is required: a device leaves out what it has no sensor
+/// for or cannot read right now, and a missing value is never treated as zero.
+/// Unknown JSON fields are ignored.
 /// </summary>
-/// <param name="LevelPct">Tank level, 0–100 %.</param>
-/// <param name="LevelCm">Distance-derived water height, cm.</param>
-/// <param name="TurbidityNtu">Turbidity, NTU (≥ 0).</param>
-/// <param name="Ph">pH, 0–14.</param>
-/// <param name="Raining">Rain sensor wet.</param>
-/// <param name="SoilPct">Planter soil moisture, 0–100 %.</param>
-/// <param name="FlowLpm">Current outlet flow, L/min.</param>
-/// <param name="FlowTotalL">Cumulative outlet volume since device boot, L.</param>
 /// <param name="Rssi">Wi-Fi signal, dBm.</param>
-/// <param name="Ts">Device clock, Unix seconds. Optional; ignored if the clock is not synced.</param>
-/// <param name="WaterTempC">DS18B20 water temperature, °C. Optional sensor.</param>
+/// <param name="LevelPct">Storage tank level, 0–100 %.</param>
+/// <param name="SoilPct">Soil moisture, 0–100 %.</param>
+/// <param name="AirTempC">Air temperature (DHT11), °C.</param>
+/// <param name="AirHumidityPct">Relative air humidity (DHT11), %.</param>
+/// <param name="Light1Pct">LDR 1, % of the ADC range.</param>
+/// <param name="Light2Pct">LDR 2, % of the ADC range.</param>
+/// <param name="Ts">Device clock, Unix seconds. Ignored if the clock is not synced.</param>
+/// <param name="UptimeS">Seconds since the board started.</param>
+/// <param name="Auto">
+/// Whether the board's own automatic irrigation is on. A board that sends this field runs
+/// its irrigation itself, so the backend's rule leaves it alone.
+/// </param>
+/// <param name="Pump1">Pump 1 is running.</param>
+/// <param name="Pump2">Pump 2 is running.</param>
+/// <param name="PumpReason">Why the pumps are in their current state.</param>
+/// <param name="Lamp">Streetlight is on.</param>
+/// <param name="SolarDeg">Commanded angle of the solar platform; not measured.</param>
+/// <param name="Sensors">Raw value and status per sensor, for calibration and diagnosis.</param>
 /// <param name="MessageId">Stable per-sample ID, reused unchanged when an offline sample is replayed.</param>
 /// <param name="Replayed">True when a sample was buffered during an outage and recovered after reconnect.</param>
 public sealed record TelemetryPayload(
-    double LevelPct,
-    double LevelCm,
-    double TurbidityNtu,
-    double Ph,
-    bool Raining,
-    double SoilPct,
-    double FlowLpm,
-    double FlowTotalL,
     int Rssi,
+    double? LevelPct = null,
+    double? SoilPct = null,
+    double? AirTempC = null,
+    double? AirHumidityPct = null,
+    double? Light1Pct = null,
+    double? Light2Pct = null,
     long? Ts = null,
-    double? WaterTempC = null,
+    long? UptimeS = null,
+    bool? Auto = null,
+    bool? Pump1 = null,
+    bool? Pump2 = null,
+    string? PumpReason = null,
+    bool? Lamp = null,
+    double? SolarDeg = null,
+    IReadOnlyDictionary<string, SensorReport>? Sensors = null,
     string? MessageId = null,
     bool Replayed = false);
+
+/// <param name="Raw">ADC value; the range depends on the board.</param>
+/// <param name="Status">ok, fault or uncalibrated; null when the sensor has no fault detection.</param>
+public sealed record SensorReport(double? Raw = null, string? Status = null);

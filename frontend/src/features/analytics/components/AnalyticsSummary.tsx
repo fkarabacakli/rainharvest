@@ -1,12 +1,9 @@
 import {
   Droplets,
   Sprout,
-  FlaskConical,
-  Waves,
   Thermometer,
-  CloudRain,
   Database,
-  Gauge,
+  Wind,
 } from "lucide-react"
 
 import { Card, CardContent } from "@/components/ui/card"
@@ -50,74 +47,33 @@ export default function AnalyticsSummary({
       description: "Average soil moisture",
     },
     {
-      title: "Avg. pH",
+      title: "Avg. Air Temperature",
       value: formatAnalyticsValue(
-        summary.averagePh,
-        2
-      ),
-      unit: "",
-      icon: FlaskConical,
-      color: "text-violet-600",
-      background: "bg-violet-50",
-      description: "Average water pH",
-    },
-    {
-      title: "Estimated Water Used",
-      value: formatAnalyticsValue(
-        summary.waterUsed,
-        2
-      ),
-      unit: "L",
-      icon: Waves,
-      color: "text-blue-600",
-      background: "bg-blue-50",
-      description: "Estimated from recorded counter changes",
-    },
-    {
-      title: "Avg. Turbidity",
-      value: formatAnalyticsValue(
-        summary.averageTurbidity,
-        2
-      ),
-      unit: "NTU",
-      icon: Droplets,
-      color: "text-amber-600",
-      background: "bg-amber-50",
-      description: "Average water turbidity",
-    },
-    {
-      title: "Avg. Water Temperature",
-      value: formatAnalyticsValue(
-        summary.averageTemperature
+        summary.averageAirTemperature
       ),
       unit: "°C",
       icon: Thermometer,
       color: "text-orange-600",
       background: "bg-orange-50",
-      description: "Estimated average water temperature",
+      description: "Average air temperature",
     },
     {
-      title: "Rain Detected",
-      value: String(summary.rainBuckets),
-      unit: "",
-      icon: CloudRain,
-      color: "text-sky-600",
-      background: "bg-sky-50",
-      description: "Data intervals with detected rain",
-    },
-    {
-      title: "Avg. Flow Rate",
+      title: "Avg. Air Humidity",
       value: formatAnalyticsValue(
-        summary.averageFlowRate,
-        2
+        summary.averageAirHumidity
       ),
-      unit: "L/min",
-      icon: Gauge,
-      color: "text-teal-600",
-      background: "bg-teal-50",
-      description: "Average water flow rate",
+      unit: "%",
+      icon: Wind,
+      color: "text-cyan-600",
+      background: "bg-cyan-50",
+      description: "Average relative humidity",
     },
   ]
+
+  // Tank and soil always show; the rest only if the device measures it
+  const measured = items.filter(
+    (item, index) => index < 2 || item.value !== "—"
+  )
 
   return (
     <div className="space-y-4">
@@ -140,7 +96,7 @@ export default function AnalyticsSummary({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
 
-        {items.map((item) => {
+        {measured.map((item) => {
           const Icon = item.icon
 
           return (

@@ -10,7 +10,7 @@
 | URL | `http://localhost:5255/hubs/live` |
 | Credentials | The token obtained from `POST /api/v1/auth/token`. The SignalR client sends it as the `access_token` query parameter (because headers cannot be sent over WebSocket). |
 | Direction | Server → client only. There are no hub methods to call. |
-| JSON | camelCase; enums as strings (`"Rule"`, `"Accepted"`, `"WaterQualityBad"`) |
+| JSON | camelCase; enums as strings (`"Rule"`, `"Accepted"`, `"TankLow"`) |
 
 If the token is missing or invalid, the connection is rejected with 401. When the token expires (8 hours), get a new token and reconnect.
 
@@ -26,15 +26,15 @@ Filtering happens on the server. The client does not need to subscribe; if it wa
 
 | Event | When | Payload |
 |---|---|---|
-| `ReadingReceived` | Every valid telemetry message (≈ every 10 s, per device) | `{ deviceId, reading: ReadingDto }` |
+| `ReadingReceived` | Every valid telemetry message (≈ every 10 s, per device) | `{ deviceId, reading: ReadingDto, board }`; `board` is `null` for a recovered reading and for devices that report no board status |
 | `DeviceStatusChanged` | A device went online/offline | `{ deviceId, isOnline, at }` |
-| `ActuatorStateChanged` | A device reported its pump/valve state | `{ deviceId, pumpOn, valveOpen, irrigating, at }` |
+| `ActuatorStateChanged` | A device reported its pump and lid state | `{ deviceId, pumpOn, irrigating, at, lid }`; `lid` is `null` without a lid |
 | `CommandUpdated` | A command was created or its status changed | `CommandDto` (same as in REST) |
 | `AlertRaised` | A new alert was opened | `AlertDto` |
 | `AlertResolved` | The cause of the alert went away | `AlertDto` (`resolvedAt` set) |
 | `AlertAcknowledged` | Someone acknowledged the alert | `AlertDto` (`acknowledgedAt` set) |
 
-The `ReadingDto`, `CommandDto` and `AlertDto` schemas are defined in the OpenAPI document (`/openapi/v1.json`); they are identical to the REST responses.
+The `ReadingDto`, `CommandDto` and `AlertDto` schemas are defined in the OpenAPI document (`/openapi/v1.json`); they are identical to the REST responses. A measurement is `null` when the device has no such sensor or could not read it; do not show it as `0`.
 
 ### Example: manual irrigation flow
 
@@ -42,10 +42,10 @@ The `ReadingDto`, `CommandDto` and `AlertDto` schemas are defined in the OpenAPI
 POST /devices/node1/commands {action:"irrigate", durationS:60}  → 202 { id, status:"Sent" }
 CommandUpdated        { id, status:"Sent" }
 CommandUpdated        { id, status:"Accepted" }
-ActuatorStateChanged  { pumpOn:true, valveOpen:true, irrigating:true }
-ReadingReceived       { reading: { flowLpm: 4, ... } }   (during irrigation)
+ActuatorStateChanged  { pumpOn:true, irrigating:true }
+ReadingReceived       { reading: { levelPct: 64, soilPct: 31, ... } }   (during irrigation)
 CommandUpdated        { id, status:"Completed" }
-ActuatorStateChanged  { pumpOn:false, valveOpen:false, irrigating:false }
+ActuatorStateChanged  { pumpOn:false, irrigating:false }
 ```
 
 The order of events follows the device's message order. The client should always trust the most recently received `status`.
@@ -54,10 +54,10 @@ The order of events follows the device's message order. The client should always
 
 | `type` | `severity` | Opens | Closes automatically |
 |---|---|---|---|
-| `WaterQualityBad` | `Warning` | pH outside the configured range, or turbidity above the limit | pH within 0.1 inside the range and turbidity below 90% of the limit |
 | `TankLow` | `Warning` | Tank below `levelMinPct` | When the tank rises above `levelMinPct + 5` |
 | `DeviceOffline` | `Critical` | The device went offline | The device came back online |
 
+- Old alerts may have the types `WaterQualityBad`, `UnexpectedFlow` or `PumpNoFlow`. They are no longer raised, because their sensors are gone.
 - A device has at most one open alert of each type. No new alert is opened while the problem persists.
 - The closing threshold is slightly stricter than the opening threshold (hysteresis), so a value hovering around the threshold does not keep opening and closing the alert.
 - **Acknowledging** (`POST /alerts/{id}/ack`) does not close the alert; it only records that someone saw it. The alert closes when its cause goes away.

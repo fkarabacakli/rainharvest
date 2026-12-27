@@ -29,7 +29,9 @@ export function AuthProvider({
 
   const [isLoading, setIsLoading] = useState(true)
 
-  const logout = useCallback(() => {
+  const [sessionExpired, setSessionExpired] = useState(false)
+
+  const clearSession = useCallback(() => {
     sessionStorage.removeItem(TOKEN_KEY)
     // Cached responses belong to this user; the next one must not see them.
     queryClient.clear()
@@ -37,8 +39,18 @@ export function AuthProvider({
     setUser(null)
   }, [queryClient])
 
+  const logout = useCallback(() => {
+    clearSession()
+    setSessionExpired(false)
+  }, [clearSession])
+
   useEffect(() => {
     let active = true
+
+    function handleUnauthorized() {
+      clearSession()
+      setSessionExpired(true)
+    }
 
     async function initializeAuth() {
       try {
@@ -53,7 +65,7 @@ export function AuthProvider({
         }
       } catch {
         if (active) {
-          logout()
+          clearSession()
         }
       } finally {
         if (active) {
@@ -66,7 +78,7 @@ export function AuthProvider({
 
     window.addEventListener(
       "rainharvest:unauthorized",
-      logout
+      handleUnauthorized
     )
 
     return () => {
@@ -74,10 +86,10 @@ export function AuthProvider({
 
       window.removeEventListener(
         "rainharvest:unauthorized",
-        logout
+        handleUnauthorized
       )
     }
-  }, [logout])
+  }, [clearSession])
 
   async function login(credentials: LoginRequest) {
     const response = await authApi.login(credentials)
@@ -92,6 +104,7 @@ export function AuthProvider({
 
       setToken(response.access_token)
       setUser(currentUser)
+      setSessionExpired(false)
     } catch (error) {
       logout()
       throw error
@@ -106,6 +119,7 @@ export function AuthProvider({
         isAuthenticated: Boolean(token && user),
         isLoading,
         isAdmin: user?.role === "Admin",
+        sessionExpired,
         login,
         logout,
       }}

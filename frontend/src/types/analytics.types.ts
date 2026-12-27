@@ -14,18 +14,14 @@ export interface AggregatePoint {
   time: string
   samples: NumericValue
 
-  levelPct: AggregateMetric
-  ph: AggregateMetric
-  turbidityNtu: AggregateMetric
-  soilPct: AggregateMetric
+  levelPct: AggregateMetric | null
+  soilPct: AggregateMetric | null
 
-  waterTempCAvg: NumericValue | null
+  airTempC: AggregateMetric | null
+  airHumidityPct: AggregateMetric | null
+  light1PctAvg: NumericValue | null
+  light2PctAvg: NumericValue | null
 
-  flowLpmAvg: NumericValue
-  flowLpmMax: NumericValue
-  flowTotalLMax: NumericValue
-
-  raining: boolean
   rssiAvg: NumericValue
 }
 
@@ -49,41 +45,27 @@ export interface AnalyticsChartPoint {
   timestamp: number
   samples: number
 
-  tankLevel: number
-  tankMin: number
-  tankMax: number
+  tankLevel: number | null
+  tankMin: number | null
+  tankMax: number | null
 
-  soilMoisture: number
-  soilMin: number
-  soilMax: number
+  soilMoisture: number | null
+  soilMin: number | null
+  soilMax: number | null
 
-  ph: number
-  phMin: number
-  phMax: number
+  airTemperature: number | null
+  airHumidity: number | null
+  light1: number | null
+  light2: number | null
 
-  turbidity: number
-  turbidityMin: number
-  turbidityMax: number
-
-  temperature: number | null
-
-  flowRate: number
-  maxFlowRate: number
-  totalWater: number
-
-  raining: boolean
   rssi: number
 }
 
 export interface AnalyticsSummaryData {
   averageTankLevel: number | null
   averageSoilMoisture: number | null
-  averagePh: number | null
-  averageTurbidity: number | null
-  averageTemperature: number | null
-  averageFlowRate: number | null
-  waterUsed: number | null
-  rainBuckets: number
+  averageAirTemperature: number | null
+  averageAirHumidity: number | null
   totalSamples: number
   totalPoints: number
 }

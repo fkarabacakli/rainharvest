@@ -21,7 +21,8 @@ public interface ILiveClient
     Task AlertAcknowledged(AlertDto message);
 }
 
-public sealed record LiveReading(string DeviceId, Telemetry.ReadingDto Reading);
+/// <param name="Board">The board's own state, for devices that report it; null for a recovered reading.</param>
+public sealed record LiveReading(string DeviceId, Telemetry.ReadingDto Reading, Domain.BoardStatus? Board = null);
 
 /// <summary>
 /// /hubs/live — server-to-client only. On connect the caller joins one group per

@@ -23,7 +23,11 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    // Without a token this is a failed sign-in, not an ended session
+    if (
+      error.response?.status === 401 &&
+      sessionStorage.getItem(TOKEN_KEY)
+    ) {
       sessionStorage.removeItem(TOKEN_KEY)
 
       window.dispatchEvent(

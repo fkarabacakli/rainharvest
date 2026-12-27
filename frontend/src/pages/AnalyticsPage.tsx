@@ -16,8 +16,7 @@ import { useAnalytics } from "@/hooks/useAnalytics"
 import AnalyticsFilters from "@/features/analytics/components/AnalyticsFilters"
 import AnalyticsSummary from "@/features/analytics/components/AnalyticsSummary"
 import SensorHistoryChart from "@/features/analytics/components/SensorHistoryChart"
-import WaterQualityChart from "@/features/analytics/components/WaterQualityChart"
-import WaterUsageChart from "@/features/analytics/components/WaterUsageChart"
+import AirAndLightChart from "@/features/analytics/components/AirAndLightChart"
 import ExportCsvButton from "@/features/analytics/components/ExportCsvButton"
 
 import {
@@ -120,8 +119,7 @@ export default function AnalyticsPage() {
           </h1>
 
           <p className="mt-1 text-sm text-slate-500">
-            Analyze historical sensor readings,
-            water quality and water consumption.
+            Analyze historical tank, soil, air and light readings.
           </p>
         </div>
 
@@ -314,12 +312,7 @@ export default function AnalyticsPage() {
 
               </section>
 
-              <WaterQualityChart
-                data={chartData}
-                range={range}
-              />
-
-              <WaterUsageChart
+              <AirAndLightChart
                 data={chartData}
                 range={range}
               />

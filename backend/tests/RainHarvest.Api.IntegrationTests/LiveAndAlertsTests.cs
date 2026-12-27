@@ -11,7 +11,7 @@ using static RainHarvest.Api.IntegrationTests.Infrastructure.TestHelpers;
 namespace RainHarvest.Api.IntegrationTests;
 
 /// <summary>
-/// M4 acceptance: bad water raises one alert, members see it live over SignalR
+/// M4 acceptance: a low tank raises one alert, members see it live over SignalR
 /// and in /alerts, outsiders get nothing; alerts resolve with hysteresis.
 /// </summary>
 [Collection(ApiCollection.Name)]
@@ -71,34 +71,49 @@ public sealed class LiveAndAlertsTests(ApiFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Bad_water_raises_one_alert_for_members_and_admins_only()
+    public async Task Low_tank_raises_one_alert_for_members_and_admins_only()
     {
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 5.0));
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 5.1)); // still bad: must not open a second alert
+        await _device.PublishTelemetryAsync(_id, Telemetry(level: 10));
+        await _device.PublishTelemetryAsync(_id, Telemetry(level: 11)); // still low: must not open a second alert
 
         var raised = await _aliceLive.WaitAsync("AlertRaised", ForDevice(_id));
-        Assert.Equal("WaterQualityBad", raised.GetProperty("type").GetString());
+        Assert.Equal("TankLow", raised.GetProperty("type").GetString());
         Assert.Equal("Warning", raised.GetProperty("severity").GetString());
         await _adminLive.WaitAsync("AlertRaised", ForDevice(_id));
         Assert.True(await _bobLive.NothingAsync("AlertRaised", ForDevice(_id), Quiet), "an outsider received another site's alert");
 
         var active = await _alice.GetFromJsonAsync<List<AlertDto>>($"/api/v1/alerts?deviceId={_id}", Json);
         var alert = Assert.Single(active!);
-        Assert.Equal(AlertType.WaterQualityBad, alert.Type);
+        Assert.Equal(AlertType.TankLow, alert.Type);
         Assert.Null(alert.ResolvedAt);
         Assert.Empty((await _bob.GetFromJsonAsync<List<AlertDto>>($"/api/v1/alerts?deviceId={_id}", Json))!);
     }
 
     [Fact]
-    public async Task Water_alert_resolves_only_once_clearly_back_in_range()
+    public async Task Esp32_reading_and_lid_reach_members_live_and_raise_no_alert()
     {
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 5.0));
+        await _device.PublishRawAsync(_id, MqttTopics.Telemetry, Esp32Telemetry);
+
+        var live = await _aliceLive.WaitAsync("ReadingReceived", ForDevice(_id));
+        Assert.Equal(23.4, live.GetProperty("reading").GetProperty("airTempC").GetDouble());
+        Assert.Equal("auto off", live.GetProperty("board").GetProperty("pumpReason").GetString());
+
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, Lid: LidStates.Closed));
+        await _aliceLive.WaitAsync("ActuatorStateChanged", e => ForDevice(_id)(e) && e.GetProperty("lid").GetString() == "closed");
+
+        Assert.True(await _aliceLive.NothingAsync("AlertRaised", ForDevice(_id), Quiet));
+    }
+
+    [Fact]
+    public async Task Tank_alert_resolves_only_once_clearly_refilled()
+    {
+        await _device.PublishTelemetryAsync(_id, Telemetry(level: 10));
         await _aliceLive.WaitAsync("AlertRaised", ForDevice(_id));
 
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 6.05)); // in range, but inside the margin
+        await _device.PublishTelemetryAsync(_id, Telemetry(level: 17)); // above the limit, but inside the margin
         Assert.True(await _aliceLive.NothingAsync("AlertResolved", ForDevice(_id), Quiet));
 
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 7.0));
+        await _device.PublishTelemetryAsync(_id, Telemetry(level: 70));
         var resolved = await _aliceLive.WaitAsync("AlertResolved", ForDevice(_id));
         Assert.NotEqual(JsonValueKindNull, resolved.GetProperty("resolvedAt").ValueKind);
 
@@ -109,7 +124,7 @@ public sealed class LiveAndAlertsTests(ApiFixture fixture) : IAsyncLifetime
     [Fact]
     public async Task Acknowledging_records_who_saw_it_and_is_limited_to_members()
     {
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 5.0));
+        await _device.PublishTelemetryAsync(_id, Telemetry(level: 10));
         var raised = await _aliceLive.WaitAsync("AlertRaised", ForDevice(_id));
         var alertId = raised.GetProperty("id").GetGuid();
 
@@ -140,59 +155,9 @@ public sealed class LiveAndAlertsTests(ApiFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Flow_anomaly_alerts_raise_and_resolve_after_three_consistent_live_samples()
-    {
-        // Pump OFF + valve CLOSED, but measurable flow persists: unexpected flow.
-        await _device.PublishStateAsync(_id, new StatePayload(false, false, false));
-        await _aliceLive.WaitAsync("ActuatorStateChanged", ForDevice(_id));
-
-        for (var i = 0; i < 3; i++)
-        {
-            await _device.PublishTelemetryAsync(_id, TelemetryWithFlow(1.2));
-            await _aliceLive.WaitAsync("ReadingReceived", ForDevice(_id));
-        }
-
-        var unexpected = await _aliceLive.WaitAsync("AlertRaised",
-            e => ForDevice(_id)(e) && e.GetProperty("type").GetString() == "UnexpectedFlow");
-        Assert.Equal("UnexpectedFlow", unexpected.GetProperty("type").GetString());
-
-        // Pump ON + valve OPEN, but no measurable flow: blocked/no-flow condition.
-        await _device.PublishStateAsync(_id, new StatePayload(true, true, true));
-        await _aliceLive.WaitAsync("ActuatorStateChanged", ForDevice(_id));
-
-        for (var i = 0; i < 3; i++)
-        {
-            await _device.PublishTelemetryAsync(_id, TelemetryWithFlow(0));
-            await _aliceLive.WaitAsync("ReadingReceived", ForDevice(_id));
-        }
-
-        var noFlow = await _aliceLive.WaitAsync("AlertRaised",
-            e => ForDevice(_id)(e) && e.GetProperty("type").GetString() == "PumpNoFlow");
-        Assert.Equal("PumpNoFlow", noFlow.GetProperty("type").GetString());
-        await _aliceLive.WaitAsync("AlertResolved",
-            e => ForDevice(_id)(e) && e.GetProperty("type").GetString() == "UnexpectedFlow");
-
-        // Return to a safe OFF/CLOSED state with no flow; the no-flow alert clears.
-        await _device.PublishStateAsync(_id, new StatePayload(false, false, false));
-        await _aliceLive.WaitAsync("ActuatorStateChanged", ForDevice(_id));
-
-        for (var i = 0; i < 3; i++)
-        {
-            await _device.PublishTelemetryAsync(_id, TelemetryWithFlow(0));
-            await _aliceLive.WaitAsync("ReadingReceived", ForDevice(_id));
-        }
-
-        await _aliceLive.WaitAsync("AlertResolved",
-            e => ForDevice(_id)(e) && e.GetProperty("type").GetString() == "PumpNoFlow");
-
-        var active = await _alice.GetFromJsonAsync<List<AlertDto>>($"/api/v1/alerts?deviceId={_id}", Json);
-        Assert.Empty(active!);
-    }
-
-    [Fact]
     public async Task Readings_commands_and_actuator_state_stream_to_members()
     {
-        await _device.PublishTelemetryAsync(_id, Telemetry(ph: 7.0, soil: 50));
+        await _device.PublishTelemetryAsync(_id, Telemetry(soil: 50));
         var reading = await _aliceLive.WaitAsync("ReadingReceived", ForDevice(_id));
         Assert.Equal(50, reading.GetProperty("reading").GetProperty("soilPct").GetDouble());
         Assert.True(await _bobLive.NothingAsync("ReadingReceived", ForDevice(_id), Quiet));
@@ -203,7 +168,7 @@ public sealed class LiveAndAlertsTests(ApiFixture fixture) : IAsyncLifetime
         Assert.Equal("Sent", sent.GetProperty("status").GetString());
 
         var cmd = await _device.ReceiveAsync<CommandPayload>(MqttTopics.For(_id, MqttTopics.Command));
-        await _device.PublishStateAsync(_id, new StatePayload(true, true, true, cmd.CommandId, CommandResults.Accepted));
+        await _device.PublishStateAsync(_id, new StatePayload(true, true, cmd.CommandId, CommandResults.Accepted));
 
         var actuators = await _aliceLive.WaitAsync("ActuatorStateChanged", ForDevice(_id));
         Assert.True(actuators.GetProperty("irrigating").GetBoolean());
@@ -261,10 +226,6 @@ public sealed class LiveAndAlertsTests(ApiFixture fixture) : IAsyncLifetime
         await Assert.ThrowsAnyAsync<Exception>(() => LiveListener.ConnectAsync(fixture, accessToken: "not-a-jwt"));
     }
 
-    private static TelemetryPayload TelemetryWithFlow(double flowLpm) =>
-        new(LevelPct: 70, LevelCm: 56, TurbidityNtu: 5, Ph: 7, Raining: false,
-            SoilPct: 50, FlowLpm: flowLpm, FlowTotalL: 0, Rssi: -60);
-
     private const System.Text.Json.JsonValueKind JsonValueKindNull = System.Text.Json.JsonValueKind.Null;
 
     private static string Token(HttpClient client) => client.DefaultRequestHeaders.Authorization!.Parameter!;
@@ -276,6 +237,5 @@ public sealed class LiveAndAlertsTests(ApiFixture fixture) : IAsyncLifetime
         return (await response.Content.ReadFromJsonAsync<SiteDto>(Json))!.Id;
     }
 
-    private static TelemetryPayload Telemetry(double ph, double soil = 50) =>
-        new(LevelPct: 70, LevelCm: 56, TurbidityNtu: 5, Ph: ph, Raining: false, SoilPct: soil, FlowLpm: 0, FlowTotalL: 0, Rssi: -60);
+    private static TelemetryPayload Telemetry(double level = 70, double soil = 50) => new(Rssi: -60, LevelPct: level, SoilPct: soil);
 }

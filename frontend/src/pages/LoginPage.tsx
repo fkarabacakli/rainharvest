@@ -2,7 +2,11 @@ import { useState } from "react"
 import type { FormEvent } from "react"
 
 import axios from "axios"
-import { Navigate, useNavigate } from "react-router-dom"
+import {
+  Navigate,
+  useLocation,
+  useNavigate,
+} from "react-router-dom"
 
 import {
   Droplets,
@@ -14,6 +18,7 @@ import {
   Sprout,
   ShieldCheck,
   AlertCircle,
+  Clock,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -25,7 +30,15 @@ import type { TokenError } from "@/types/auth.types"
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  const { login, isAuthenticated, isLoading } = useAuth()
+  const location = useLocation()
+  const {
+    login,
+    isAuthenticated,
+    isLoading,
+    sessionExpired,
+  } = useAuth()
+
+  const target: string = location.state?.from ?? "/"
 
   const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
@@ -40,7 +53,7 @@ export default function LoginPage() {
 
     try {
       await login({ username, password })
-      navigate("/", { replace: true })
+      navigate(target, { replace: true })
     } catch (err) {
       if (axios.isAxiosError<TokenError>(err)) {
         if (err.response?.data?.error === "invalid_grant") {
@@ -69,7 +82,7 @@ export default function LoginPage() {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/" replace />
+    return <Navigate to={target} replace />
   }
 
   return (
@@ -116,7 +129,7 @@ export default function LoginPage() {
 
             <div className="flex items-center gap-3">
               <ShieldCheck className="size-5 text-teal-300" />
-              Water quality tracking
+              Safe pump control
             </div>
           </div>
         </div>
@@ -146,6 +159,16 @@ export default function LoginPage() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
+
+            {sessionExpired && !error && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800"
+              >
+                <Clock className="size-4 shrink-0" />
+                Your session has ended. Please sign in again.
+              </div>
+            )}
 
             {error && (
               <div

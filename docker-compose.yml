@@ -95,11 +95,11 @@ services:
       - --devices
       - ${SIM_DEVICES:-node1,node2}
       - --scenario
-      - ${SIM_SCENARIO:-normal}
+      - ${SIM_SCENARIO:-normal,drought}
       - --interval
       - ${SIM_INTERVAL:-5}
       - --speed
-      - ${SIM_SPEED:-10}
+      - ${SIM_SPEED:-1}
     # Gives devices time to publish "offline" on `docker compose stop`.
     stop_grace_period: 10s
     restart: unless-stopped

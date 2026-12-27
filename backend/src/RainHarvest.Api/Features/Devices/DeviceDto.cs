@@ -9,12 +9,14 @@ public sealed record DeviceDto(
     bool IsOnline,
     DateTimeOffset? LastSeenAt,
     DateTimeOffset CreatedAt,
-    ActuatorStateDto Actuators)
+    ActuatorStateDto Actuators,
+    BoardStatus? Board)
 {
     public static DeviceDto From(Device d) => new(
         d.Id, d.Name, d.SiteId, d.IsOnline, d.LastSeenAt, d.CreatedAt,
-        new ActuatorStateDto(d.PumpOn, d.ValveOpen, d.Irrigating, d.StateReportedAt));
+        new ActuatorStateDto(d.PumpOn, d.Irrigating, d.StateReportedAt, d.Lid),
+        d.Board);
 }
 
-/// <summary>Pump/valve state as last reported by the device; ReportedAt is null until it reports.</summary>
-public sealed record ActuatorStateDto(bool PumpOn, bool ValveOpen, bool Irrigating, DateTimeOffset? ReportedAt);
+/// <summary>As last reported by the device; ReportedAt is null until it reports, Lid is null without a lid.</summary>
+public sealed record ActuatorStateDto(bool PumpOn, bool Irrigating, DateTimeOffset? ReportedAt, string? Lid = null);

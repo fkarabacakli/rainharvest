@@ -14,6 +14,9 @@ import { X } from "lucide-react"
 import Sidebar from "@/components/layout/Sidebar"
 import Header from "@/components/layout/Header"
 
+import AlertToaster from "@/features/alerts/components/AlertToaster"
+import ActiveIrrigations from "@/features/irrigation/components/ActiveIrrigations"
+
 export default function DashboardLayout() {
   const [mobileMenuOpen, setMobileMenuOpen] =
     useState(false)
@@ -130,6 +133,8 @@ export default function DashboardLayout() {
           onMenuClick={() => setMobileMenuOpen(true)}
         />
 
+        <ActiveIrrigations />
+
         <main
           ref={mainRef}
           className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6 lg:p-8"
@@ -138,6 +143,8 @@ export default function DashboardLayout() {
         </main>
 
       </div>
+
+      <AlertToaster />
 
     </div>
   )

@@ -3,6 +3,7 @@ namespace RainHarvest.Api.Domain;
 /// <summary>
 /// One telemetry sample. Stored in the <c>readings</c> TimescaleDB hypertable,
 /// partitioned by <see cref="ReceivedAt"/>; the key is (DeviceId, ReceivedAt).
+/// A null measurement means the device has no such sensor or could not read it.
 /// </summary>
 public sealed class Reading
 {
@@ -14,24 +15,18 @@ public sealed class Reading
     /// <summary>Timestamp reported by the device; its clock may drift.</summary>
     public DateTimeOffset? DeviceTs { get; init; }
 
-    public double LevelPct { get; init; }
+    public double? LevelPct { get; init; }
 
-    public double LevelCm { get; init; }
+    public double? SoilPct { get; init; }
 
-    public double TurbidityNtu { get; init; }
+    public double? AirTempC { get; init; }
 
-    public double Ph { get; init; }
+    public double? AirHumidityPct { get; init; }
 
-    /// <summary>Optional DS18B20 sensor.</summary>
-    public double? WaterTempC { get; init; }
+    /// <summary>LDR reading, % of the ADC range.</summary>
+    public double? Light1Pct { get; init; }
 
-    public bool Raining { get; init; }
-
-    public double SoilPct { get; init; }
-
-    public double FlowLpm { get; init; }
-
-    public double FlowTotalL { get; init; }
+    public double? Light2Pct { get; init; }
 
     public int Rssi { get; init; }
 

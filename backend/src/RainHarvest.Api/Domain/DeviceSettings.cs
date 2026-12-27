@@ -2,17 +2,12 @@ namespace RainHarvest.Api.Domain;
 
 /// <summary>
 /// Per-device thresholds. A device without a row uses <see cref="Defaults"/>.
-/// The safety subset (pH, turbidity, level, pump limit) is also pushed to the
+/// The safety subset (level, pump limit) is also pushed to the
 /// device as retained <c>config</c>; the rest drives the backend's irrigation rule.
 /// </summary>
 public sealed class DeviceSettings
 {
     public required string DeviceId { get; init; }
-
-    // Water quality: outside these, water must not be used for irrigation.
-    public double PhMin { get; set; }
-    public double PhMax { get; set; }
-    public double TurbidityMaxNtu { get; set; }
 
     /// <summary>Below this tank level the pump must not run (dry-run protection).</summary>
     public double LevelMinPct { get; set; }
@@ -40,9 +35,6 @@ public sealed class DeviceSettings
     public static DeviceSettings Defaults(string deviceId) => new()
     {
         DeviceId = deviceId,
-        PhMin = 6.0,
-        PhMax = 8.5,
-        TurbidityMaxNtu = 25,
         LevelMinPct = 15,
         SoilDryPct = 30,
         SoilWetPct = 60,
@@ -65,20 +57,12 @@ public sealed class DeviceSettings
             }
         }
 
-        Range("phMin", PhMin, 0, 14);
-        Range("phMax", PhMax, 0, 14);
-        Range("turbidityMaxNtu", TurbidityMaxNtu, 0, 5000);
         Range("levelMinPct", LevelMinPct, 0, 100);
         Range("soilDryPct", SoilDryPct, 0, 100);
         Range("soilWetPct", SoilWetPct, 0, 100);
         Range("irrigationDurationS", IrrigationDurationS, 5, 3600);
         Range("irrigationCooldownS", IrrigationCooldownS, 0, 86_400);
         Range("pumpMaxS", PumpMaxS, 5, 3600);
-
-        if (!errors.ContainsKey("phMin") && !errors.ContainsKey("phMax") && PhMin >= PhMax)
-        {
-            errors["phMax"] = ["Must be greater than phMin."];
-        }
 
         if (!errors.ContainsKey("soilDryPct") && !errors.ContainsKey("soilWetPct") && SoilDryPct >= SoilWetPct)
         {
@@ -92,7 +76,4 @@ public sealed class DeviceSettings
 
         return errors;
     }
-
-    public bool WaterQualityOk(double ph, double turbidityNtu) =>
-        ph >= PhMin && ph <= PhMax && turbidityNtu <= TurbidityMaxNtu;
 }

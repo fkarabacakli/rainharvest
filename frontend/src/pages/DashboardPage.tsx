@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 
 import DeviceStatus from "@/features/dashboard/components/DeviceStatus"
+import SystemSummary from "@/features/dashboard/components/SystemSummary"
 import SensorOverview from "@/features/dashboard/components/SensorOverview"
 
 import { useAuth } from "@/hooks/useAuth"
@@ -140,6 +141,10 @@ export default function DashboardPage() {
             Try again
           </Button>
         </div>
+      )}
+
+      {!isLoading && !isError && (
+        <SystemSummary devices={devices} />
       )}
 
       {/* Statistics */}

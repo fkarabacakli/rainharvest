@@ -4,9 +4,6 @@ import type {
 } from "@/types/settings.types"
 
 export interface SettingsFormValues {
-  phMin: string
-  phMax: string
-  turbidityMaxNtu: string
   levelMinPct: string
   soilDryPct: string
   soilWetPct: string
@@ -26,9 +23,6 @@ export type SettingsFormErrors = Partial<
 >
 
 export const NUMERIC_SETTINGS_FIELDS: NumericSettingsField[] = [
-  "phMin",
-  "phMax",
-  "turbidityMaxNtu",
   "levelMinPct",
   "soilDryPct",
   "soilWetPct",
@@ -47,21 +41,6 @@ export const SETTINGS_LIMITS: Record<
   NumericSettingsField,
   FieldRule
 > = {
-  phMin: {
-    min: 0,
-    max: 14,
-  },
-
-  phMax: {
-    min: 0,
-    max: 14,
-  },
-
-  turbidityMaxNtu: {
-    min: 0,
-    max: 5000,
-  },
-
   levelMinPct: {
     min: 0,
     max: 100,
@@ -100,9 +79,6 @@ export function toSettingsFormValues(
   settings: DeviceSettings
 ): SettingsFormValues {
   return {
-    phMin: String(settings.phMin),
-    phMax: String(settings.phMax),
-    turbidityMaxNtu: String(settings.turbidityMaxNtu),
     levelMinPct: String(settings.levelMinPct),
     soilDryPct: String(settings.soilDryPct),
     soilWetPct: String(settings.soilWetPct),
@@ -177,16 +153,6 @@ export function validateSettingsNumbers(
     }
   }
 
-  // pH consistency
-  if (
-    !errors.phMin &&
-    !errors.phMax &&
-    Number(values.phMin) >= Number(values.phMax)
-  ) {
-    errors.phMax =
-      "Must be greater than minimum pH."
-  }
-
   // Soil moisture hysteresis
   if (
     !errors.soilDryPct &&
@@ -222,9 +188,6 @@ export function toSettingsRequest(
   }
 
   return {
-    phMin: Number(values.phMin),
-    phMax: Number(values.phMax),
-    turbidityMaxNtu: Number(values.turbidityMaxNtu),
     levelMinPct: Number(values.levelMinPct),
     soilDryPct: Number(values.soilDryPct),
     soilWetPct: Number(values.soilWetPct),

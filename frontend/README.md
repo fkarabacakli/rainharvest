@@ -1,14 +1,14 @@
 
 # RainHarvest — Frontend
 
-RainHarvest is an IoT-based smart rainwater harvesting and irrigation management system. The frontend provides a centralized interface for monitoring sensors, managing devices, controlling irrigation, and analyzing water usage.
+RainHarvest is an IoT-based smart rainwater harvesting and irrigation management system. The frontend provides a centralized interface for monitoring sensors, managing devices, controlling irrigation, and analyzing past measurements.
 
 ## Features
 
 - Real-time sensor monitoring
-- Water tank level and water quality monitoring
-- Soil moisture and temperature monitoring
-- Rainfall detection
+- Water tank level and soil moisture monitoring
+- Air temperature, humidity and light monitoring
+- Tank lid control
 - Device connectivity and actuator monitoring
 - Manual irrigation control
 - Automatic irrigation configuration
@@ -236,8 +236,6 @@ Historical sensor measurements can be viewed for:
 
 Aggregated measurements can be exported as CSV.
 
-Water usage is estimated from cumulative flow measurements and does not represent the total amount of collected rainwater.
-
 ## Irrigation Safety
 
 Irrigation commands are submitted to the backend. Successful command submission does not guarantee physical execution.
@@ -284,7 +282,6 @@ Simulation scenarios include:
 - Normal operation
 - Rainfall
 - Drought
-- Poor water quality
 - Intermittent device connectivity
 
 Physical hardware behavior must be validated separately before deployment.

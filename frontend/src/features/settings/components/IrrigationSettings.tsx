@@ -23,6 +23,7 @@ interface IrrigationSettingsProps {
   values: SettingsFormValues
   errors: SettingsFormErrors
   disabled: boolean
+  boardManaged: boolean
   onChange: (
     field: NumericSettingsField,
     value: string
@@ -34,6 +35,7 @@ export default function IrrigationSettings({
   values,
   errors,
   disabled,
+  boardManaged,
   onChange,
   onAutoIrrigationChange,
 }: IrrigationSettingsProps) {
@@ -62,7 +64,11 @@ export default function IrrigationSettings({
           label="Irrigation Duration"
           value={values.irrigationDurationS}
           unit="sec"
-          description="Duration of an automatic irrigation cycle."
+          description={
+            boardManaged
+              ? "Suggested duration when you start irrigation by hand."
+              : "Duration of an automatic irrigation cycle."
+          }
           step={1}
           disabled={disabled}
           error={errors.irrigationDurationS}
@@ -71,18 +77,20 @@ export default function IrrigationSettings({
           }
         />
 
-        <SettingsField
-          label="Irrigation Cooldown"
-          value={values.irrigationCooldownS}
-          unit="sec"
-          description="Waiting period between automatic irrigation cycles."
-          step={1}
-          disabled={disabled}
-          error={errors.irrigationCooldownS}
-          onChange={(value) =>
-            onChange("irrigationCooldownS", value)
-          }
-        />
+        {!boardManaged && (
+          <SettingsField
+            label="Irrigation Cooldown"
+            value={values.irrigationCooldownS}
+            unit="sec"
+            description="Waiting period between automatic irrigation cycles."
+            step={1}
+            disabled={disabled}
+            error={errors.irrigationCooldownS}
+            onChange={(value) =>
+              onChange("irrigationCooldownS", value)
+            }
+          />
+        )}
 
         <SettingsField
           label="Maximum Pump Runtime"
@@ -97,33 +105,35 @@ export default function IrrigationSettings({
           }
         />
 
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-4">
-          <div className="flex items-start gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
-              <Zap className="size-5" />
+        {!boardManaged && (
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 p-4">
+            <div className="flex items-start gap-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-600">
+                <Zap className="size-5" />
+              </div>
+
+              <div className="space-y-1">
+                <Label
+                  htmlFor="settings-auto-irrigation"
+                  className="font-semibold text-slate-800"
+                >
+                  Automatic Irrigation
+                </Label>
+
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Enable rule-based automatic watering.
+                </p>
+              </div>
             </div>
 
-            <div className="space-y-1">
-              <Label
-                htmlFor="settings-auto-irrigation"
-                className="font-semibold text-slate-800"
-              >
-                Automatic Irrigation
-              </Label>
-
-              <p className="text-xs leading-relaxed text-slate-500">
-                Enable rule-based automatic watering.
-              </p>
-            </div>
+            <Switch
+              id="settings-auto-irrigation"
+              checked={values.autoIrrigation}
+              disabled={disabled}
+              onCheckedChange={onAutoIrrigationChange}
+            />
           </div>
-
-          <Switch
-            id="settings-auto-irrigation"
-            checked={values.autoIrrigation}
-            disabled={disabled}
-            onCheckedChange={onAutoIrrigationChange}
-          />
-        </div>
+        )}
 
         <div className="rounded-lg bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
           Irrigation and pump settings affect device operation.

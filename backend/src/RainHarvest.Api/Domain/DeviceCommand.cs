@@ -49,7 +49,7 @@ public sealed class DeviceCommand
 
     public CommandStatus Status { get; set; }
 
-    /// <summary>Device's reject reason, or "timeout".</summary>
+    /// <summary>Why the device rejected it or ended it early, or "timeout".</summary>
     public string? StatusReason { get; set; }
 
     public DateTimeOffset CreatedAt { get; init; }

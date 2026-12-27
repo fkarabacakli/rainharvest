@@ -20,7 +20,8 @@ public sealed record SimulatorOptions
     /// <summary>Simulated seconds per real second; 60 makes one real minute an hour of weather.</summary>
     public double Speed { get; init; } = 1;
 
-    public string Scenario { get; init; } = "normal";
+    /// <summary>One name for all devices, or one per device in the same order.</summary>
+    public IReadOnlyList<string> Scenarios { get; init; } = ["normal"];
     public int? Seed { get; init; }
 
     public const string Usage =
@@ -37,7 +38,8 @@ public sealed record SimulatorOptions
           --devices <a,b,...>    Device ids             (default: node1)
           --interval <seconds>   Telemetry interval     (default: 10)
           --speed <factor>       Simulated time speed   (default: 1)
-          --scenario <name>      normal | rain | drought | bad-water | flaky | leak | blocked-pipe (default: normal)
+          --scenario <a,b,...>   normal | drought | flaky (default: normal);
+                                 one for all devices, or one per device
           --seed <int>           Random seed for repeatable runs
           --help                 Show this help
         """;
@@ -69,7 +71,10 @@ public sealed record SimulatorOptions
                     Interval = TimeSpan.FromSeconds(double.Parse(Next(), CultureInfo.InvariantCulture)),
                 },
                 "--speed" => options with { Speed = double.Parse(Next(), CultureInfo.InvariantCulture) },
-                "--scenario" => options with { Scenario = Next() },
+                "--scenario" => options with
+                {
+                    Scenarios = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                },
                 "--seed" => options with { Seed = int.Parse(Next(), CultureInfo.InvariantCulture) },
                 _ => throw new ArgumentException($"Unknown option '{args[i]}'."),
             };
@@ -85,12 +90,18 @@ public sealed record SimulatorOptions
             throw new ArgumentException("--interval and --speed must be positive.");
         }
 
-        if (!DeviceSimulator.Scenario.All.ContainsKey(options.Scenario))
+        if (options.Scenarios.Count != 1 && options.Scenarios.Count != options.Devices.Count)
         {
-            throw new ArgumentException(
-                $"Unknown scenario '{options.Scenario}'. Available: {string.Join(", ", DeviceSimulator.Scenario.All.Keys)}.");
+            throw new ArgumentException("--scenario needs one name, or one per device.");
+        }
+
+        if (options.Scenarios.FirstOrDefault(name => !Scenario.All.ContainsKey(name)) is { } unknown)
+        {
+            throw new ArgumentException($"Unknown scenario '{unknown}'. Available: {string.Join(", ", Scenario.All.Keys)}.");
         }
 
         return options;
     }
+
+    public Scenario ScenarioOf(int deviceIndex) => Scenario.All[Scenarios.Count == 1 ? Scenarios[0] : Scenarios[deviceIndex]];
 }

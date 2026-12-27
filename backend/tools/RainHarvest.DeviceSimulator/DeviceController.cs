@@ -3,28 +3,46 @@ using RainHarvest.Contracts;
 namespace RainHarvest.DeviceSimulator;
 
 /// <summary>
-/// What the ESP32 firmware is expected to do (docs/mqtt.md): run the
-/// irrigation sequence, enforce the pump/valve interlock and the safety limits
-/// from <c>config</c>, and report every change as <c>state</c>. Not thread-safe;
-/// the caller serialises access.
+/// What the ESP32 board does (docs/mqtt.md; <c>PumpControl</c> and <c>RemoteControl</c> in
+/// firmware/esp32): both pumps work as one, the limits from <c>config</c> always apply, the
+/// lid moves only on request, and every change is reported as <c>state</c>.
+/// Not thread-safe; the caller serialises access.
 /// </summary>
-public sealed class DeviceController
+/// <param name="auto">The board's own automatic irrigation is on.</param>
+public sealed class DeviceController(bool auto = false)
 {
-    private TimeSpan _pumpUntil;
-    private TimeSpan _pumpStartedAt;
+    // Firmware defaults (control.h).
+    public const double SoilStartPct = 35;
+    public const double SoilStopPct = 60;
+    private const double LevelStartPct = 25;
+    private const int AutoRunMaxS = 60;
+    private static readonly TimeSpan Soak = TimeSpan.FromSeconds(600);
+
+    private const string TankLow = "storage low";
+
+    private TimeSpan _startedAt;
+    private TimeSpan _runUntil;
+    private TimeSpan? _restUntil;
+    private bool _automaticRun;
     private string? _activeCommandId;
+    private StatePayload _last = new(false, false, Lid: LidStates.Unknown);
 
     /// <summary>Firmware defaults, used until the backend sends a config.</summary>
-    public ConfigPayload Config { get; set; } = new(PhMin: 6.0, PhMax: 8.5, TurbidityMaxNtu: 25, LevelMinPct: 15, PumpMaxS: 300);
+    public ConfigPayload Config { get; set; } = new(LevelMinPct: 15, PumpMaxS: 300);
 
+    public bool Auto => auto;
     public bool PumpOn { get; private set; }
-    public bool ValveOpen { get; private set; }
-    public bool Irrigating { get; private set; }
 
-    public StatePayload Current(string? commandId = null, string? result = null, string? reason = null) =>
-        new(PumpOn, ValveOpen, Irrigating, commandId, result, reason);
+    /// <summary>Why the pumps are in their current state.</summary>
+    public string PumpReason { get; private set; } = auto ? "startup" : "auto off";
 
-    /// <summary>Simulated seconds the pump ran within [from, to).</summary>
+    /// <summary>Unknown until the first command, because nothing measures it.</summary>
+    public string Lid { get; private set; } = LidStates.Unknown;
+
+    /// <summary>The state to publish after connecting: current outputs, last command.</summary>
+    public StatePayload Current() => _last with { PumpOn = PumpOn, Irrigating = PumpOn, Lid = Lid };
+
+    /// <summary>Simulated seconds the pumps ran within [from, to).</summary>
     public double PumpSecondsBetween(TimeSpan from, TimeSpan to)
     {
         if (!PumpOn)
@@ -32,114 +50,104 @@ public sealed class DeviceController
             return 0;
         }
 
-        var start = from > _pumpStartedAt ? from : _pumpStartedAt;
-        var end = to < _pumpUntil ? to : _pumpUntil;
+        var start = from > _startedAt ? from : _startedAt;
+        var end = to < _runUntil ? to : _runUntil;
         return Math.Max(0, (end - start).TotalSeconds);
     }
 
     public IReadOnlyList<StatePayload> Handle(CommandPayload cmd, TelemetryPayload? latest, TimeSpan now)
     {
-        StatePayload Reject(string reason) => Current(cmd.CommandId, CommandResults.Rejected, reason);
-        StatePayload Done() => Current(cmd.CommandId, CommandResults.Completed);
-
         switch (cmd.Action)
         {
-            case CommandActions.Irrigate:
-                if (Irrigating || PumpOn) return [Reject(RejectReasons.Busy)];
-                if (SafetyProblem(latest) is { } problem) return [Reject(problem)];
-                if (cmd.DurationS is not > 0) return [Reject(RejectReasons.Invalid)];
-                ValveOpen = true; // valve first, then pump: never pump against a closed valve
-                StartPump(now, cmd.DurationS.Value, cmd.CommandId);
-                Irrigating = true;
-                return [Current(cmd.CommandId, CommandResults.Accepted)];
+            case CommandActions.Irrigate or CommandActions.PumpOn:
+                if (PumpOn) return [Finish(cmd.CommandId, CommandResults.Rejected, RejectReasons.Busy)];
+                if (latest?.LevelPct is not { } level || cmd.DurationS is not > 0)
+                {
+                    return [Finish(cmd.CommandId, CommandResults.Rejected, RejectReasons.Invalid)];
+                }
 
-            case CommandActions.Stop:
-                var interrupted = StopAll();
-                return interrupted is null ? [Done()] : [Current(interrupted, CommandResults.Completed), Done()];
+                if (level <= Config.LevelMinPct) return [Finish(cmd.CommandId, CommandResults.Rejected, RejectReasons.TankEmpty)];
+                Start(now, Math.Min(cmd.DurationS.Value, Config.PumpMaxS), "panel", automatic: false);
+                _activeCommandId = cmd.CommandId;
+                return [Finish(cmd.CommandId, CommandResults.Accepted)];
 
-            case CommandActions.PumpOn:
-                if (PumpOn) return [Reject(RejectReasons.Busy)];
-                if (!ValveOpen) return [Reject(RejectReasons.ValveClosed)];
-                if (SafetyProblem(latest) is { } pumpProblem) return [Reject(pumpProblem)];
-                if (cmd.DurationS is not > 0) return [Reject(RejectReasons.Invalid)];
-                StartPump(now, cmd.DurationS.Value, cmd.CommandId);
-                return [Current(cmd.CommandId, CommandResults.Accepted)];
+            case CommandActions.Stop or CommandActions.PumpOff:
+                var interrupted = StopPumps(now, "panel stop");
+                var done = Finish(cmd.CommandId, CommandResults.Completed);
+                return interrupted is null ? [done] : [interrupted, done];
 
-            case CommandActions.PumpOff:
-                var pumpCommand = _activeCommandId;
-                PumpOn = false;
-                Irrigating = false;
-                _activeCommandId = null;
-                return pumpCommand is null ? [Done()] : [Current(pumpCommand, CommandResults.Completed), Done()];
-
-            case CommandActions.ValveOpen:
-                ValveOpen = true;
-                return [Done()];
-
-            case CommandActions.ValveClose:
-                if (PumpOn) return [Reject(RejectReasons.PumpRunning)];
-                ValveOpen = false;
-                return [Done()];
+            case CommandActions.LidOpen or CommandActions.LidClose:
+                Lid = cmd.Action == CommandActions.LidOpen ? LidStates.Open : LidStates.Closed;
+                return [Finish(cmd.CommandId, CommandResults.Completed)];
 
             default:
-                return [Reject(RejectReasons.Invalid)];
+                return [Finish(cmd.CommandId, CommandResults.Rejected, RejectReasons.Invalid)];
         }
     }
 
-    /// <summary>Ends timed runs and enforces dry-run protection between commands.</summary>
+    /// <summary>Ends runs, protects the pumps and, if automatic irrigation is on, starts watering.</summary>
     public IReadOnlyList<StatePayload> Tick(TelemetryPayload latest, TimeSpan now)
     {
-        if (!PumpOn)
+        if (PumpOn)
+        {
+            var why = latest.LevelPct is not { } level ? "water sensor fault"
+                : level <= Config.LevelMinPct ? TankLow
+                : _automaticRun && latest.SoilPct is null ? "soil sensor fault"
+                : _automaticRun && latest.SoilPct >= SoilStopPct ? "soil wet"
+                : now >= _runUntil ? (_automaticRun ? "max runtime" : "time up")
+                : null;
+            return why is null ? [] : [StopPumps(now, why) ?? Current()];
+        }
+
+        if (!auto || now < _restUntil)
         {
             return [];
         }
 
-        if (now >= _pumpUntil || latest.LevelPct < Config.LevelMinPct)
+        if (latest.SoilPct is not { } soil) PumpReason = "soil sensor fault";
+        else if (latest.LevelPct is not { } tank) PumpReason = "water sensor fault";
+        else if (soil >= SoilStartPct) PumpReason = "soil ok";
+        else if (tank < Math.Max(LevelStartPct, Config.LevelMinPct + 5)) PumpReason = TankLow;
+        else
         {
-            var finished = _activeCommandId;
-            var tankEmpty = now < _pumpUntil;
-            PumpOn = false;
-            if (Irrigating)
-            {
-                ValveOpen = false;
-                Irrigating = false;
-            }
-
-            _activeCommandId = null;
-            return [Current(finished, CommandResults.Completed, tankEmpty ? RejectReasons.TankEmpty : null)];
+            Start(now, Math.Min(AutoRunMaxS, Config.PumpMaxS), "soil dry", automatic: true);
+            return [Current()];
         }
 
         return [];
     }
 
-    private void StartPump(TimeSpan now, int durationS, string commandId)
+    private void Start(TimeSpan now, int seconds, string reason, bool automatic)
     {
         PumpOn = true;
-        _pumpStartedAt = now;
-        _pumpUntil = now + TimeSpan.FromSeconds(Math.Min(durationS, Config.PumpMaxS));
-        _activeCommandId = commandId;
+        PumpReason = reason;
+        _automaticRun = automatic;
+        _startedAt = now;
+        _runUntil = now + TimeSpan.FromSeconds(seconds);
     }
 
-    /// <returns>The command that was running, if any.</returns>
-    private string? StopAll()
+    /// <returns>The answer to the command that was running, if any.</returns>
+    private StatePayload? StopPumps(TimeSpan now, string reason)
     {
-        var running = _activeCommandId;
-        PumpOn = false;
-        ValveOpen = false;
-        Irrigating = false;
-        _activeCommandId = null;
-        return running;
-    }
-
-    private string? SafetyProblem(TelemetryPayload? latest)
-    {
-        if (latest is null) return RejectReasons.Invalid; // no sensor reading yet
-        if (latest.LevelPct < Config.LevelMinPct) return RejectReasons.TankEmpty;
-        if (latest.Ph < Config.PhMin || latest.Ph > Config.PhMax || latest.TurbidityNtu > Config.TurbidityMaxNtu)
+        if (PumpOn)
         {
-            return RejectReasons.WaterQuality;
+            _restUntil = now + Soak; // let the water reach the sensor before an automatic start
         }
 
-        return null;
+        PumpOn = false;
+        PumpReason = reason;
+        if (_activeCommandId is not { } running)
+        {
+            return null;
+        }
+
+        _activeCommandId = null;
+        return Finish(running, CommandResults.Completed, reason == TankLow ? RejectReasons.TankEmpty : null);
+    }
+
+    private StatePayload Finish(string commandId, string result, string? reason = null)
+    {
+        _last = new StatePayload(PumpOn, PumpOn, commandId, result, reason, Lid);
+        return _last;
     }
 }

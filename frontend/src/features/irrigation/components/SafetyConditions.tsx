@@ -2,10 +2,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Droplets,
-  FlaskConical,
-  Waves,
   Sprout,
-  CloudRain,
 } from "lucide-react"
 
 import { Card, CardContent } from "@/components/ui/card"
@@ -28,50 +25,36 @@ export default function SafetyConditions({
     reading && settings && isOnline
   )
 
-  const level = Number(reading?.levelPct)
-  const ph = Number(reading?.ph)
-  const turbidity = Number(reading?.turbidityNtu)
-  const soil = Number(reading?.soilPct)
+  // null: not measured. Never compare it, because Number(null) is 0.
+  const measured = (
+    value: number | string | null | undefined
+  ) =>
+    !hasData || value === null || value === undefined
+      ? null
+      : Number(value)
 
-  const tankSafe =
-    hasData &&
-    level >= Number(settings?.levelMinPct)
-
-  const phSafe =
-    hasData &&
-    ph >= Number(settings?.phMin) &&
-    ph <= Number(settings?.phMax)
-
-  const turbiditySafe =
-    hasData &&
-    turbidity <= Number(settings?.turbidityMaxNtu)
-
-  const allSafe =
-    tankSafe && phSafe && turbiditySafe
+  const level = measured(reading?.levelPct)
+  const soil = measured(reading?.soilPct)
 
   const conditions = [
     {
       title: "Tank Level",
-      value: `${level.toFixed(1)}%`,
+      value: level === null ? null : `${level.toFixed(1)}%`,
       limit: `Minimum ${settings?.levelMinPct}%`,
-      safe: tankSafe,
+      safe:
+        level !== null &&
+        level >= Number(settings?.levelMinPct),
       icon: Droplets,
     },
-    {
-      title: "Water pH",
-      value: ph.toFixed(2),
-      limit: `${settings?.phMin} - ${settings?.phMax}`,
-      safe: phSafe,
-      icon: FlaskConical,
-    },
-    {
-      title: "Turbidity",
-      value: `${turbidity.toFixed(1)} NTU`,
-      limit: `Maximum ${settings?.turbidityMaxNtu} NTU`,
-      safe: turbiditySafe,
-      icon: Waves,
-    },
   ]
+
+  const exceeded = conditions.some(
+    (condition) => condition.value !== null && !condition.safe
+  )
+
+  // Without a tank level nothing can be said
+  const verified = level !== null
+  const allSafe = verified && !exceeded
 
   return (
     <Card>
@@ -95,11 +78,11 @@ export default function SafetyConditions({
 
         <div
           className={`flex items-center gap-3 rounded-xl border p-4 ${
-            !hasData
-              ? "border-slate-200 bg-slate-50 text-slate-600"
+            exceeded
+              ? "border-red-200 bg-red-50 text-red-700"
               : allSafe
                 ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border-red-200 bg-red-50 text-red-700"
+                : "border-slate-200 bg-slate-50 text-slate-600"
           }`}
         >
           {allSafe ? (
@@ -109,11 +92,11 @@ export default function SafetyConditions({
           )}
 
           <p className="text-sm font-medium">
-            {!hasData
-              ? "Safety conditions cannot be verified."
+            {exceeded
+              ? "One or more safety limits are exceeded."
               : allSafe
-                ? "Readings are within configured limits."
-                : "One or more safety limits are exceeded."}
+                ? "Measured values are within configured limits."
+                : "Safety conditions cannot be verified."}
           </p>
         </div>
 
@@ -143,12 +126,12 @@ export default function SafetyConditions({
 
                 <div className="text-right">
                   <p className="text-sm font-semibold text-slate-900">
-                    {hasData ? condition.value : "—"}
+                    {condition.value ?? "—"}
                   </p>
 
                   <p
                     className={`text-xs ${
-                      !hasData
+                      condition.value === null
                         ? "text-slate-500"
                         : condition.safe
                           ? "text-emerald-600"
@@ -157,9 +140,11 @@ export default function SafetyConditions({
                   >
                     {!hasData
                       ? "Unknown"
-                      : condition.safe
-                        ? "Within limit"
-                        : "Outside limit"}
+                      : condition.value === null
+                        ? "Not measured"
+                        : condition.safe
+                          ? "Within limit"
+                          : "Outside limit"}
                   </p>
                 </div>
               </div>
@@ -176,25 +161,7 @@ export default function SafetyConditions({
             </div>
 
             <span className="text-sm font-semibold">
-              {hasData ? `${soil.toFixed(1)}%` : "—"}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg bg-slate-50 p-3">
-            <div className="flex items-center gap-3">
-              <CloudRain className="size-5 text-blue-600" />
-
-              <span className="text-sm text-slate-700">
-                Rain Status
-              </span>
-            </div>
-
-            <span className="text-sm font-semibold">
-              {!hasData
-                ? "Unknown"
-                : reading?.raining
-                  ? "Raining"
-                  : "No Rain"}
+              {soil === null ? "—" : `${soil.toFixed(1)}%`}
             </span>
           </div>
 

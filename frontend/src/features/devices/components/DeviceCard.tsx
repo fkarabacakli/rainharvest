@@ -2,9 +2,6 @@ import {
   Cpu,
   Wifi,
   WifiOff,
-  Power,
-  Droplets,
-  Sprout,
   Clock,
   ArrowRight,
   MapPin,
@@ -15,6 +12,8 @@ import { Link } from "react-router-dom"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+
+import { getActuatorViews } from "@/features/devices/utils/actuators"
 
 import type { Device } from "@/types/device.types"
 
@@ -27,31 +26,8 @@ export default function DeviceCard({
   device,
   showDetailsButton = true,
 }: DeviceCardProps) {
-  const actuators = device.actuators
 
-  const states = [
-    {
-      label: "Water Pump",
-      icon: Power,
-      active: actuators?.pumpOn,
-      activeLabel: "ON",
-      inactiveLabel: "OFF",
-    },
-    {
-      label: "Water Valve",
-      icon: Droplets,
-      active: actuators?.valveOpen,
-      activeLabel: "OPEN",
-      inactiveLabel: "CLOSED",
-    },
-    {
-      label: "Irrigation",
-      icon: Sprout,
-      active: actuators?.irrigating,
-      activeLabel: "ACTIVE",
-      inactiveLabel: "INACTIVE",
-    },
-  ]
+  const states = getActuatorViews(device)
 
   return (
     <Card className="transition-shadow hover:shadow-md">

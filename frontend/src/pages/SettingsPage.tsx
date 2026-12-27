@@ -214,6 +214,11 @@ export default function SettingsPage() {
                   <DeviceSettingsForm
                     key={activeDeviceId}
                     settings={settings}
+                    boardManaged={
+                      devices.find(
+                        (device) => device.id === activeDeviceId
+                      )?.board?.auto != null
+                    }
                     isAdmin={isAdmin}
                   />
 

@@ -7,11 +7,11 @@ namespace RainHarvest.Api.UnitTests.Rules;
 public sealed class IrrigationRuleTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 22, 12, 0, 0, TimeSpan.Zero);
-    private static readonly DeviceSettings Settings = DeviceSettings.Defaults("node1"); // dry 30, wet 60, level ≥15, pH 6–8.5, turbidity ≤25
+    private static readonly DeviceSettings Settings = DeviceSettings.Defaults("node1"); // dry 30, wet 60, level ≥15
 
-    private static Reading Reading(double soil = 20, double level = 70, double ph = 7, double turbidity = 5, bool raining = false) => new()
+    private static Reading Reading(double? soil = 20, double? level = 70) => new()
     {
-        DeviceId = "node1", ReceivedAt = Now, SoilPct = soil, LevelPct = level, Ph = ph, TurbidityNtu = turbidity, Raining = raining,
+        DeviceId = "node1", ReceivedAt = Now, SoilPct = soil, LevelPct = level,
     };
 
     private static Input In(
@@ -20,11 +20,12 @@ public sealed class IrrigationRuleTests
         bool irrigating = false,
         bool autoRunning = false,
         bool pending = false,
-        DateTimeOffset? lastAuto = null) =>
-        new(reading ?? Reading(), settings ?? Settings, irrigating, autoRunning, pending, lastAuto, Now);
+        DateTimeOffset? lastAuto = null,
+        bool boardRuns = false) =>
+        new(reading ?? Reading(), settings ?? Settings, irrigating, autoRunning, pending, lastAuto, Now, boardRuns);
 
     [Fact]
-    public void Dry_soil_with_good_water_irrigates_for_the_configured_duration()
+    public void Dry_soil_irrigates_for_the_configured_duration()
     {
         var decision = Assert.IsType<Irrigate>(Decide(In()));
 
@@ -35,15 +36,14 @@ public sealed class IrrigationRuleTests
     public static TheoryData<Input, string> HoldBacks => new()
     {
         { In(Reading(soil: 30)), "not below" },
-        { In(Reading(raining: true)), "raining" },
         { In(Reading(level: 14.9)), "tank" },
-        { In(Reading(ph: 5.5)), "water quality" },
-        { In(Reading(ph: 8.6)), "water quality" },
-        { In(Reading(turbidity: 26)), "water quality" },
         { In(pending: true), "waiting" },
         { In(lastAuto: Now.AddSeconds(-599)), "cooldown" },
         { In(irrigating: true), "in progress" },
         { In(settings: Off()), "off" },
+        { In(Reading(soil: null)), "no soil" },
+        { In(Reading(level: null)), "no tank level" },
+        { In(boardRuns: true), "board runs its own" },
     };
 
     [Theory]
@@ -54,6 +54,10 @@ public sealed class IrrigationRuleTests
 
         Assert.Contains(reasonFragment, decision.Reason);
     }
+
+    [Fact]
+    public void A_lost_soil_reading_does_not_stop_a_running_irrigation() =>
+        Assert.IsType<NoAction>(Decide(In(Reading(soil: null), irrigating: true, autoRunning: true)));
 
     [Fact]
     public void Cooldown_ends_after_the_configured_seconds() =>

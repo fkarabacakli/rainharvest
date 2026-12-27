@@ -7,7 +7,6 @@ import {
   Timer,
   LoaderCircle,
   AlertCircle,
-  CheckCircle2,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -28,6 +27,8 @@ import {
   useCreateCommand,
   useCommands,
 } from "@/hooks/useCommands"
+
+import CommandResult from "./CommandResult"
 
 import type { Device } from "@/types/device.types"
 import type { DeviceSettings } from "@/types/settings.types"
@@ -57,6 +58,15 @@ export default function ManualIrrigation({
         command.status === "Accepted"
     ) ?? false
 
+  // The user's own command reports its progress below
+  const hasOtherPendingCommand =
+    commandsQuery.data?.some(
+      (command) =>
+        command.id !== createCommand.data?.id &&
+        (command.status === "Sent" ||
+          command.status === "Accepted")
+    ) ?? false
+
   const durationValue =
     duration ?? String(settings?.irrigationDurationS ?? "")
 
@@ -72,15 +82,14 @@ export default function ManualIrrigation({
 
   const isBusy = Boolean(
     actuators?.irrigating ||
-    actuators?.pumpOn ||
-    actuators?.valveOpen
+    actuators?.pumpOn
   )
 
   const canStart =
     canControl &&
     device.isOnline &&
     Boolean(settings) &&
-    Boolean(actuators) &&
+    Boolean(actuators?.reportedAt) &&
     !isBusy &&
     validDuration &&
     commandsQuery.isSuccess &&
@@ -154,7 +163,7 @@ export default function ManualIrrigation({
           </div>
         )}
 
-        {device.isOnline && !actuators && (
+        {device.isOnline && !actuators?.reportedAt && (
           <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
             Current actuator state is unavailable.
           </div>
@@ -162,12 +171,12 @@ export default function ManualIrrigation({
 
         {isBusy && device.isOnline && (
           <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-700">
-            An actuator is active. Stop the current
-            operation before starting another.
+            The pumps are running. Stop them before
+            starting again.
           </div>
         )}
 
-        {hasPendingCommand && (
+        {hasOtherPendingCommand && !isBusy && (
           <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700">
             <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin" />
 
@@ -300,15 +309,8 @@ export default function ManualIrrigation({
           </div>
         )}
 
-        {createCommand.isSuccess && (
-          <div className="flex items-start gap-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700">
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-
-            <p>
-              Command request submitted. Check command
-              history and actuator status for the result.
-            </p>
-          </div>
+        {createCommand.data && (
+          <CommandResult command={createCommand.data} />
         )}
 
         {createCommand.isError && (
@@ -344,8 +346,7 @@ export default function ManualIrrigation({
             </DialogHeader>
 
             <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-              The device will open the valve and activate
-              the pump only if its safety checks allow it.
+              The device will start watering only if its safety checks allow it.
             </div>
 
             {hasPendingCommand && (

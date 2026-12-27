@@ -48,7 +48,7 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         var config = await _device.ReceiveAsync<ConfigPayload>(ConfigTopic);
 
         var defaults = DeviceSettings.Defaults(_id);
-        Assert.Equal(new ConfigPayload(defaults.PhMin, defaults.PhMax, defaults.TurbidityMaxNtu, defaults.LevelMinPct, defaults.PumpMaxS), config);
+        Assert.Equal(new ConfigPayload(defaults.LevelMinPct, defaults.PumpMaxS), config);
     }
 
     [Fact]
@@ -66,12 +66,12 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         var cmd = await _device.ReceiveAsync<CommandPayload>(CmdTopic);
         Assert.Equal(new CommandPayload(sent.Id.ToString(), CommandActions.Irrigate, 45), cmd);
 
-        await _device.PublishStateAsync(_id, new StatePayload(true, true, true, cmd.CommandId, CommandResults.Accepted));
+        await _device.PublishStateAsync(_id, new StatePayload(true, true, cmd.CommandId, CommandResults.Accepted));
         await WaitForStatusAsync(sent.Id, CommandStatus.Accepted);
         var device = await _admin.GetFromJsonAsync<GetDevice.Response>($"/api/v1/devices/{_id}", Json);
-        Assert.Equal(new ActuatorStateDto(true, true, true, device!.Device.Actuators.ReportedAt), device.Device.Actuators);
+        Assert.Equal(new ActuatorStateDto(true, true, device!.Device.Actuators.ReportedAt), device.Device.Actuators);
 
-        await _device.PublishStateAsync(_id, new StatePayload(false, false, false, cmd.CommandId, CommandResults.Completed));
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, cmd.CommandId, CommandResults.Completed));
         await WaitForStatusAsync(sent.Id, CommandStatus.Completed);
     }
 
@@ -82,10 +82,24 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         var sent = await SendAsync(new { action = "irrigate", durationS = 30 });
         var cmd = await _device.ReceiveAsync<CommandPayload>(CmdTopic);
 
-        await _device.PublishStateAsync(_id, new StatePayload(false, false, false, cmd.CommandId, CommandResults.Rejected, RejectReasons.TankEmpty));
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, cmd.CommandId, CommandResults.Rejected, RejectReasons.TankEmpty));
 
         var rejected = await WaitForStatusAsync(sent.Id, CommandStatus.Rejected);
         Assert.Equal(RejectReasons.TankEmpty, rejected.StatusReason);
+    }
+
+    [Fact]
+    public async Task A_run_the_device_ended_early_keeps_the_reason()
+    {
+        await BringOnlineAsync();
+        var sent = await SendAsync(new { action = "irrigate", durationS = 30 });
+        var cmd = await _device.ReceiveAsync<CommandPayload>(CmdTopic);
+
+        await _device.PublishStateAsync(_id, new StatePayload(true, true, cmd.CommandId, CommandResults.Accepted));
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, cmd.CommandId, CommandResults.Completed, RejectReasons.TankEmpty));
+
+        var completed = await WaitForStatusAsync(sent.Id, CommandStatus.Completed);
+        Assert.Equal(RejectReasons.TankEmpty, completed.StatusReason);
     }
 
     [Fact]
@@ -97,6 +111,7 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
 
         await BringOnlineAsync();
         Assert.Equal(HttpStatusCode.BadRequest, (await _admin.PostAsJsonAsync($"/api/v1/devices/{_id}/commands", new { action = "explode" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _admin.PostAsJsonAsync($"/api/v1/devices/{_id}/commands", new { action = "valve_open" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _admin.PostAsJsonAsync($"/api/v1/devices/{_id}/commands", new { action = "irrigate" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _admin.PostAsJsonAsync($"/api/v1/devices/{_id}/commands", new { action = "irrigate", durationS = 301 })).StatusCode);
         Assert.True(await _device.NothingOnAsync(CmdTopic, Quiet));
@@ -109,15 +124,15 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         var initial = await _admin.GetFromJsonAsync<DeviceSettingsDto>($"/api/v1/devices/{_id}/settings", Json);
         Assert.True(initial!.IsDefault);
 
-        var invalid = await _admin.PutAsJsonAsync($"/api/v1/devices/{_id}/settings", Body(phMin: 8, phMax: 7));
+        var invalid = await _admin.PutAsJsonAsync($"/api/v1/devices/{_id}/settings", Body(soilDry: 70, soilWet: 60));
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
-        var ok = await _admin.PutAsJsonAsync($"/api/v1/devices/{_id}/settings", Body(phMin: 6.5, phMax: 8));
+        var ok = await _admin.PutAsJsonAsync($"/api/v1/devices/{_id}/settings", Body(soilDry: 25, soilWet: 60, levelMin: 20));
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         Assert.True((await ok.Content.ReadFromJsonAsync<UpdateSettings.Response>(Json))!.ConfigPublished);
 
         var config = await _device.ReceiveAsync<ConfigPayload>(ConfigTopic);
-        Assert.Equal((6.5, 8.0), (config.PhMin, config.PhMax));
+        Assert.Equal(new ConfigPayload(LevelMinPct: 20, PumpMaxS: 300), config);
         Assert.False((await _admin.GetFromJsonAsync<DeviceSettingsDto>($"/api/v1/devices/{_id}/settings", Json))!.IsDefault);
     }
 
@@ -136,7 +151,7 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         Assert.Equal(CommandSource.Rule, auto.Source);
         Assert.Equal("soil 20% < 30%", auto.Reason);
 
-        await _device.PublishStateAsync(_id, new StatePayload(true, true, true, irrigate.CommandId, CommandResults.Accepted));
+        await _device.PublishStateAsync(_id, new StatePayload(true, true, irrigate.CommandId, CommandResults.Accepted));
         await WaitForStatusAsync(auto.Id, CommandStatus.Accepted);
 
         await _device.PublishTelemetryAsync(_id, Telemetry(soil: 65));
@@ -145,12 +160,12 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Rule_holds_back_on_bad_water_and_does_not_repeat_while_waiting()
+    public async Task Rule_holds_back_on_a_low_tank_and_does_not_repeat_while_waiting()
     {
         await BringOnlineAsync();
 
-        await _device.PublishTelemetryAsync(_id, Telemetry(soil: 20, ph: 5.0));
-        Assert.True(await _device.NothingOnAsync(CmdTopic, Quiet), "bad water must not be used");
+        await _device.PublishTelemetryAsync(_id, Telemetry(soil: 20, level: 10));
+        Assert.True(await _device.NothingOnAsync(CmdTopic, Quiet), "the pumps must not run dry");
 
         await _device.PublishTelemetryAsync(_id, Telemetry(soil: 20));
         await _device.ReceiveAsync<CommandPayload>(CmdTopic);
@@ -159,6 +174,56 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         await _device.PublishTelemetryAsync(_id, Telemetry(soil: 19));
         Assert.True(await _device.NothingOnAsync(CmdTopic, Quiet), "a pending command must block the rule");
     }
+
+    [Fact]
+    public async Task Rule_leaves_a_board_with_its_own_automation_alone_but_people_can_still_water()
+    {
+        await BringOnlineAsync();
+
+        await _device.PublishTelemetryAsync(_id, new TelemetryPayload(Rssi: -60, LevelPct: 70, SoilPct: 5, Auto: false));
+        Assert.True(await _device.NothingOnAsync(CmdTopic, Quiet), "the board decides about automatic irrigation itself");
+
+        await SendAsync(new { action = "irrigate", durationS = 30 });
+        Assert.Equal(CommandActions.Irrigate, (await _device.ReceiveAsync<CommandPayload>(CmdTopic)).Action);
+    }
+
+    [Fact]
+    public async Task Rule_never_waters_without_a_soil_or_level_reading()
+    {
+        await BringOnlineAsync();
+
+        await _device.PublishTelemetryAsync(_id, new TelemetryPayload(Rssi: -60, LevelPct: 70));
+        await _device.PublishTelemetryAsync(_id, new TelemetryPayload(Rssi: -60, SoilPct: 5));
+
+        Assert.True(await _device.NothingOnAsync(CmdTopic, Quiet));
+    }
+
+    [Fact]
+    public async Task Lid_command_round_trip_reports_the_lid_position()
+    {
+        await BringOnlineAsync();
+        var sent = await SendAsync(new { action = "lid_open" });
+        var cmd = await _device.ReceiveAsync<CommandPayload>(CmdTopic);
+        Assert.Equal(new CommandPayload(sent.Id.ToString(), CommandActions.LidOpen), cmd);
+
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, cmd.CommandId, CommandResults.Completed, Lid: LidStates.Moving));
+        await WaitForStatusAsync(sent.Id, CommandStatus.Completed);
+        Assert.Equal(LidStates.Moving, await LidAsync());
+
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, Lid: LidStates.Open));
+        await EventuallyAsync(async () => await LidAsync() == LidStates.Open ? "ok" : null);
+
+        // The board still sends valveOpen for older servers; it is ignored.
+        await _device.PublishRawAsync(_id, MqttTopics.State, """{"pumpOn":false,"valveOpen":false,"irrigating":false,"lid":"closed"}""", retain: true);
+        await EventuallyAsync(async () => await LidAsync() == LidStates.Closed ? "ok" : null);
+
+        // Not a known position: show none rather than whatever arrived.
+        await _device.PublishStateAsync(_id, new StatePayload(false, false, Lid: "sideways"));
+        await EventuallyAsync(async () => await LidAsync() is null ? "ok" : null);
+    }
+
+    private async Task<string?> LidAsync() =>
+        (await _admin.GetFromJsonAsync<GetDevice.Response>($"/api/v1/devices/{_id}", Json))!.Device.Actuators.Lid;
 
     [Fact]
     public async Task Unanswered_commands_expire()
@@ -202,17 +267,13 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
             return command!.Status == status ? command : null;
         });
 
-    private static TelemetryPayload Telemetry(double soil, double ph = 7.0) =>
-        new(LevelPct: 70, LevelCm: 56, TurbidityNtu: 5, Ph: ph, Raining: false, SoilPct: soil, FlowLpm: 0, FlowTotalL: 0, Rssi: -60);
+    private static TelemetryPayload Telemetry(double soil, double level = 70) => new(Rssi: -60, LevelPct: level, SoilPct: soil);
 
-    private static object Body(double phMin, double phMax) => new
+    private static object Body(double soilDry, double soilWet, double levelMin = 15) => new
     {
-        phMin,
-        phMax,
-        turbidityMaxNtu = 25,
-        levelMinPct = 15,
-        soilDryPct = 30,
-        soilWetPct = 60,
+        levelMinPct = levelMin,
+        soilDryPct = soilDry,
+        soilWetPct = soilWet,
         irrigationDurationS = 60,
         irrigationCooldownS = 600,
         pumpMaxS = 300,

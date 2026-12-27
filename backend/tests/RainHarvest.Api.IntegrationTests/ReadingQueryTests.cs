@@ -40,7 +40,7 @@ public sealed class ReadingQueryTests(ApiFixture fixture) : IAsyncLifetime
             var page = await _http.GetFromJsonAsync<GetReadings.Response>(
                 $"/api/v1/devices/{deviceId}/readings?from={Iso(from)}&to={Iso(Base.AddHours(1))}&limit=2", Json);
 
-            levels.AddRange(page!.Items.Select(r => r.LevelPct));
+            levels.AddRange(page!.Items.Select(r => r.LevelPct!.Value));
             if (page.NextFrom is not { } next)
             {
                 Assert.Equal(3, pages);
@@ -89,6 +89,41 @@ public sealed class ReadingQueryTests(ApiFixture fixture) : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("1m")]
+    [InlineData("15m")]
+    [InlineData("1h")]
+    public async Task Aggregates_cover_air_and_light_and_leave_missing_sensors_empty(string bucket)
+    {
+        var deviceId = NewDeviceId();
+        await TestData.InsertReadingsAsync(fixture.ConnectionString, deviceId);
+        await using (var connection = new NpgsqlConnection(fixture.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var insert = new NpgsqlCommand(
+                """
+                INSERT INTO readings (device_id, received_at, level_pct, air_temp_c, air_humidity_pct, light1pct, light2pct, rssi, is_recovered)
+                VALUES (@id, @at, 50, 20, 40, 10, 30, -60, FALSE), (@id, @at + interval '10 seconds', NULL, 24, 50, 20, 50, -60, FALSE)
+                """, connection);
+            insert.Parameters.AddWithValue("id", deviceId);
+            insert.Parameters.AddWithValue("at", Base.AddMinutes(1));
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await TestData.RefreshAggregatesAsync(fixture.ConnectionString, Base, Base.AddHours(1));
+
+        var result = await _http.GetFromJsonAsync<GetReadingAggregates.Response>(
+            $"/api/v1/devices/{deviceId}/readings/aggregate?bucket={bucket}&from={Iso(Base)}&to={Iso(Base.AddHours(1))}", Json);
+
+        var point = Assert.Single(result!.Points);
+        Assert.Equal(2, point.Samples);
+        Assert.Equal(new GetReadingAggregates.Stat(50, 50, 50), point.LevelPct);
+        Assert.Equal(new GetReadingAggregates.Stat(22, 20, 24), point.AirTempC);
+        Assert.Equal(new GetReadingAggregates.Stat(45, 40, 50), point.AirHumidityPct);
+        Assert.Equal((15, 40), (point.Light1PctAvg, point.Light2PctAvg));
+        Assert.Null(point.SoilPct);
+    }
+
+    [Theory]
     [InlineData("readings/aggregate?bucket=5m", "bucket")]
     [InlineData("readings?from=2026-11-22T12:00:00Z&to=2026-11-22T11:00:00Z", "from")]
     [InlineData("readings?from=2026-11-01T00:00:00Z&to=2026-11-03T00:00:00Z", "from")]
@@ -112,7 +147,7 @@ public sealed class ReadingQueryTests(ApiFixture fixture) : IAsyncLifetime
         await using var connection = new NpgsqlConnection(fixture.ConnectionString);
         await connection.OpenAsync();
 
-        Assert.Equal(["readings_15m", "readings_1h"], await ListAsync(connection,
+        Assert.Equal(["readings_15m", "readings_1h", "readings_air_15m", "readings_air_1h"], await ListAsync(connection,
             "SELECT view_name FROM timescaledb_information.continuous_aggregates ORDER BY view_name"));
 
         var jobs = await ListAsync(connection,
@@ -120,7 +155,7 @@ public sealed class ReadingQueryTests(ApiFixture fixture) : IAsyncLifetime
         Assert.Contains("policy_retention:readings", jobs);
         Assert.Contains(jobs, j => j.StartsWith("policy_compression:readings", StringComparison.Ordinal)
                                    || j.StartsWith("policy_columnstore:readings", StringComparison.Ordinal));
-        Assert.Equal(2, jobs.Count(j => j.StartsWith("policy_refresh_continuous_aggregate:", StringComparison.Ordinal)));
+        Assert.Equal(4, jobs.Count(j => j.StartsWith("policy_refresh_continuous_aggregate:", StringComparison.Ordinal)));
     }
 
     private static async Task<List<string>> ListAsync(NpgsqlConnection connection, string sql)

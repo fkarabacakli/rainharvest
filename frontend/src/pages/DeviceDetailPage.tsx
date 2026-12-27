@@ -9,14 +9,7 @@ import {
   Cpu,
   Wifi,
   WifiOff,
-  Droplets,
-  Sprout,
-  FlaskConical,
-  Waves,
-  Thermometer,
-  CloudRain,
   Gauge,
-  GlassWater,
   Clock,
   MapPin,
 } from "lucide-react"
@@ -27,23 +20,8 @@ import { Card, CardContent } from "@/components/ui/card"
 import { useDevice } from "@/hooks/useDevices"
 import { useSiteName } from "@/hooks/useSiteName"
 
-import SensorCard from "@/features/dashboard/components/SensorCard"
+import SensorGrid from "@/features/dashboard/components/SensorGrid"
 import DeviceCard from "@/features/devices/components/DeviceCard"
-
-function formatValue(
-  value: number | string | null | undefined,
-  decimals = 1
-): string {
-  if (value === null || value === undefined) {
-    return "—"
-  }
-
-  const numericValue = Number(value)
-
-  return Number.isFinite(numericValue)
-    ? numericValue.toFixed(decimals)
-    : "—"
-}
 
 export default function DeviceDetailPage() {
   const { deviceId = "" } = useParams()
@@ -207,7 +185,7 @@ export default function DeviceDetailPage() {
 
                   <p className="text-sm font-medium">
                     {reading
-                      ? `${formatValue(reading.rssi, 0)} dBm`
+                      ? `${Number(reading.rssi).toFixed(0)} dBm`
                       : "—"}
                   </p>
                 </div>
@@ -273,95 +251,10 @@ export default function DeviceDetailPage() {
                 </CardContent>
               </Card>
             ) : (
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
-                <SensorCard
-                  title="Tank Level"
-                  value={formatValue(reading.levelPct)}
-                  unit="%"
-                  description={`Water height: ${formatValue(
-                    reading.levelCm
-                  )} cm`}
-                  icon={Droplets}
-                  iconColor="text-sky-600"
-                  iconBg="bg-sky-100"
-                  progress={Number(reading.levelPct)}
-                  progressColor="bg-sky-500"
-                />
-
-                <SensorCard
-                  title="Soil Moisture"
-                  value={formatValue(reading.soilPct)}
-                  unit="%"
-                  description="Current soil moisture"
-                  icon={Sprout}
-                  iconColor="text-green-600"
-                  iconBg="bg-green-100"
-                  progress={Number(reading.soilPct)}
-                  progressColor="bg-green-500"
-                />
-
-                <SensorCard
-                  title="Water pH"
-                  value={formatValue(reading.ph, 2)}
-                  description="Water acidity level"
-                  icon={FlaskConical}
-                  iconColor="text-violet-600"
-                  iconBg="bg-violet-100"
-                />
-
-                <SensorCard
-                  title="Turbidity"
-                  value={formatValue(reading.turbidityNtu)}
-                  unit="NTU"
-                  description="Water clarity measurement"
-                  icon={Waves}
-                  iconColor="text-amber-600"
-                  iconBg="bg-amber-100"
-                />
-
-                <SensorCard
-                  title="Water Temperature"
-                  value={formatValue(reading.waterTempC)}
-                  unit="°C"
-                  description="Current water temperature"
-                  icon={Thermometer}
-                  iconColor="text-orange-600"
-                  iconBg="bg-orange-100"
-                />
-
-                <SensorCard
-                  title="Rain Status"
-                  value={
-                    reading.raining ? "Raining" : "No Rain"
-                  }
-                  description="Current rainfall detection"
-                  icon={CloudRain}
-                  iconColor="text-blue-600"
-                  iconBg="bg-blue-100"
-                />
-
-                <SensorCard
-                  title="Flow Rate"
-                  value={formatValue(reading.flowLpm, 2)}
-                  unit="L/min"
-                  description="Current water flow"
-                  icon={Gauge}
-                  iconColor="text-cyan-600"
-                  iconBg="bg-cyan-100"
-                />
-
-                <SensorCard
-                  title="Total Water Used"
-                  value={formatValue(reading.flowTotalL)}
-                  unit="L"
-                  description="Cumulative water usage"
-                  icon={GlassWater}
-                  iconColor="text-teal-600"
-                  iconBg="bg-teal-100"
-                />
-
-              </div>
+              <SensorGrid
+                reading={reading}
+                board={device.board}
+              />
             )}
           </div>
 
@@ -373,7 +266,7 @@ export default function DeviceDetailPage() {
               </h2>
 
               <p className="text-sm text-slate-500">
-                Current pump, valve and irrigation states
+                Current pump and irrigation states
               </p>
             </div>
 

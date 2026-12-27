@@ -12,8 +12,7 @@ namespace RainHarvest.Api.Features.Alerts;
 public sealed class EvaluateAlerts(
     AppDbContext db,
     DeviceSettingsService settingsService,
-    AlertService alerts,
-    FlowAnomalyDetector flowAnomalyDetector)
+    AlertService alerts)
     : IDomainEventHandler<TelemetryReceived>, IDomainEventHandler<DeviceStatusChanged>
 {
     public async Task HandleAsync(TelemetryReceived e, CancellationToken cancellationToken)
@@ -42,8 +41,6 @@ public sealed class EvaluateAlerts(
                 await alerts.ResolveAsync(deviceId, change.Type, cancellationToken);
             }
         }
-
-        await flowAnomalyDetector.EvaluateAsync(e.Reading, cancellationToken);
     }
 
     public Task HandleAsync(DeviceStatusChanged e, CancellationToken cancellationToken) =>

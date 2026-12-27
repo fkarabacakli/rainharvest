@@ -91,6 +91,10 @@ namespace RainHarvest.Api.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("id");
 
+                    b.Property<string>("Board")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("board");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -106,6 +110,11 @@ namespace RainHarvest.Api.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastSeenAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_seen_at");
+
+                    b.Property<string>("Lid")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("lid");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -124,10 +133,6 @@ namespace RainHarvest.Api.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("StateReportedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("state_reported_at");
-
-                    b.Property<bool>("ValveOpen")
-                        .HasColumnType("boolean")
-                        .HasColumnName("valve_open");
 
                     b.HasKey("Id")
                         .HasName("pk_devices");
@@ -231,14 +236,6 @@ namespace RainHarvest.Api.Infrastructure.Persistence.Migrations
                         .HasColumnType("double precision")
                         .HasColumnName("level_min_pct");
 
-                    b.Property<double>("PhMax")
-                        .HasColumnType("double precision")
-                        .HasColumnName("ph_max");
-
-                    b.Property<double>("PhMin")
-                        .HasColumnType("double precision")
-                        .HasColumnName("ph_min");
-
                     b.Property<int>("PumpMaxS")
                         .HasColumnType("integer")
                         .HasColumnName("pump_max_s");
@@ -250,10 +247,6 @@ namespace RainHarvest.Api.Infrastructure.Persistence.Migrations
                     b.Property<double>("SoilWetPct")
                         .HasColumnType("double precision")
                         .HasColumnName("soil_wet_pct");
-
-                    b.Property<double>("TurbidityMaxNtu")
-                        .HasColumnType("double precision")
-                        .HasColumnName("turbidity_max_ntu");
 
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -280,53 +273,41 @@ namespace RainHarvest.Api.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("received_at");
 
+                    b.Property<double?>("AirHumidityPct")
+                        .HasColumnType("double precision")
+                        .HasColumnName("air_humidity_pct");
+
+                    b.Property<double?>("AirTempC")
+                        .HasColumnType("double precision")
+                        .HasColumnName("air_temp_c");
+
                     b.Property<DateTimeOffset?>("DeviceTs")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("device_ts");
-
-                    b.Property<double>("FlowLpm")
-                        .HasColumnType("double precision")
-                        .HasColumnName("flow_lpm");
-
-                    b.Property<double>("FlowTotalL")
-                        .HasColumnType("double precision")
-                        .HasColumnName("flow_total_l");
 
                     b.Property<bool>("IsRecovered")
                         .HasColumnType("boolean")
                         .HasColumnName("is_recovered");
 
-                    b.Property<double>("LevelCm")
-                        .HasColumnType("double precision")
-                        .HasColumnName("level_cm");
-
-                    b.Property<double>("LevelPct")
+                    b.Property<double?>("LevelPct")
                         .HasColumnType("double precision")
                         .HasColumnName("level_pct");
 
-                    b.Property<double>("Ph")
+                    b.Property<double?>("Light1Pct")
                         .HasColumnType("double precision")
-                        .HasColumnName("ph");
+                        .HasColumnName("light1pct");
 
-                    b.Property<bool>("Raining")
-                        .HasColumnType("boolean")
-                        .HasColumnName("raining");
+                    b.Property<double?>("Light2Pct")
+                        .HasColumnType("double precision")
+                        .HasColumnName("light2pct");
 
                     b.Property<int>("Rssi")
                         .HasColumnType("integer")
                         .HasColumnName("rssi");
 
-                    b.Property<double>("SoilPct")
+                    b.Property<double?>("SoilPct")
                         .HasColumnType("double precision")
                         .HasColumnName("soil_pct");
-
-                    b.Property<double>("TurbidityNtu")
-                        .HasColumnType("double precision")
-                        .HasColumnName("turbidity_ntu");
-
-                    b.Property<double?>("WaterTempC")
-                        .HasColumnType("double precision")
-                        .HasColumnName("water_temp_c");
 
                     b.HasKey("DeviceId", "ReceivedAt")
                         .HasName("pk_readings");

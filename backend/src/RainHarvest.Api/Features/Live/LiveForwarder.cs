@@ -22,7 +22,7 @@ public sealed class LiveForwarder(AppDbContext db, IHubContext<LiveHub, ILiveCli
 {
     public async Task HandleAsync(TelemetryReceived e, CancellationToken cancellationToken) =>
         await (await AudienceAsync(e.Reading.DeviceId, cancellationToken))
-            .ReadingReceived(new LiveReading(e.Reading.DeviceId, ReadingDto.From(e.Reading)));
+            .ReadingReceived(new LiveReading(e.Reading.DeviceId, ReadingDto.From(e.Reading), e.Board));
 
     public async Task HandleAsync(DeviceStatusChanged e, CancellationToken cancellationToken) =>
         await (await AudienceAsync(e.DeviceId, cancellationToken)).DeviceStatusChanged(e);

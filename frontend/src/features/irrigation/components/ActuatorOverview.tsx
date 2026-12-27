@@ -1,10 +1,6 @@
-import {
-  Power,
-  Droplets,
-  Sprout,
-} from "lucide-react"
-
 import { Card, CardContent } from "@/components/ui/card"
+
+import { getActuatorViews } from "@/features/devices/utils/actuators"
 
 import type { Device } from "@/types/device.types"
 
@@ -17,32 +13,7 @@ export default function ActuatorOverview({
 }: ActuatorOverviewProps) {
   const actuators = device.actuators
 
-  const states = [
-    {
-      title: "Water Pump",
-      active: actuators?.pumpOn,
-      activeLabel: "ON",
-      inactiveLabel: "OFF",
-      icon: Power,
-      description: "Water pump relay status",
-    },
-    {
-      title: "Water Valve",
-      active: actuators?.valveOpen,
-      activeLabel: "OPEN",
-      inactiveLabel: "CLOSED",
-      icon: Droplets,
-      description: "Water valve position",
-    },
-    {
-      title: "Irrigation",
-      active: actuators?.irrigating,
-      activeLabel: "ACTIVE",
-      inactiveLabel: "INACTIVE",
-      icon: Sprout,
-      description: "Current irrigation operation",
-    },
-  ]
+  const states = getActuatorViews(device)
 
   return (
     <section className="space-y-4">
@@ -53,11 +24,11 @@ export default function ActuatorOverview({
         </h2>
 
         <p className="text-sm text-slate-500">
-          Monitor real-time pump and valve states.
+          Monitor real-time actuator states.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 
         {states.map((state) => {
           const Icon = state.icon
@@ -73,13 +44,13 @@ export default function ActuatorOverview({
               : state.inactiveLabel
 
           return (
-            <Card key={state.title}>
+            <Card key={state.label}>
               <CardContent className="space-y-4 p-5">
 
                 <div className="flex items-center justify-between">
 
                   <p className="text-sm font-medium text-slate-500">
-                    {state.title}
+                    {state.label}
                   </p>
 
                   <div

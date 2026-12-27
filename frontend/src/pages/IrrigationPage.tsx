@@ -16,6 +16,7 @@ import { useDeviceSettings } from "@/hooks/useDeviceSettings"
 import DeviceSelector from "@/features/irrigation/components/DeviceSelector"
 import ActuatorOverview from "@/features/irrigation/components/ActuatorOverview"
 import ManualIrrigation from "@/features/irrigation/components/ManualIrrigation"
+import LidControl from "@/features/irrigation/components/LidControl"
 import SafetyConditions from "@/features/irrigation/components/SafetyConditions"
 import AutomaticIrrigation from "@/features/irrigation/components/AutomaticIrrigation"
 import CommandHistory from "@/features/irrigation/components/CommandHistory"
@@ -199,7 +200,13 @@ export default function IrrigationPage() {
 
                   </div>
 
+                  <LidControl
+                    device={device}
+                    canControl={Boolean(user)}
+                  />
+
                   <AutomaticIrrigation
+                    board={device.board}
                     settings={settings}
                     isAdmin={isAdmin}
                     isLoading={settingsQuery.isLoading}

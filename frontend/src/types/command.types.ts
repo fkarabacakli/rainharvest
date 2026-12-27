@@ -3,8 +3,8 @@ export type CommandAction =
   | "stop"
   | "pump_on"
   | "pump_off"
-  | "valve_open"
-  | "valve_close"
+  | "lid_open"
+  | "lid_close"
 
 export type CommandStatus =
   | "Sent"

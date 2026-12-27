@@ -1,8 +1,5 @@
 export interface DeviceSettings {
   deviceId: string
-  phMin: number | string
-  phMax: number | string
-  turbidityMaxNtu: number | string
   levelMinPct: number | string
   soilDryPct: number | string
   soilWetPct: number | string
@@ -15,9 +12,6 @@ export interface DeviceSettings {
 }
 
 export interface UpdateDeviceSettingsRequest {
-  phMin: number
-  phMax: number
-  turbidityMaxNtu: number
   levelMinPct: number
   soilDryPct: number
   soilWetPct: number

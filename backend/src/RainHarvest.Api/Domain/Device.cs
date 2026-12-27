@@ -27,11 +27,15 @@ public sealed partial class Device
     // Actuator state as last reported by the device (MQTT "state"); the device is the source of truth.
     public bool PumpOn { get; set; }
 
-    public bool ValveOpen { get; set; }
-
     public bool Irrigating { get; set; }
 
+    /// <summary>Tank lid, one of <see cref="Contracts.LidStates"/>; null when the device has none.</summary>
+    public string? Lid { get; set; }
+
     public DateTimeOffset? StateReportedAt { get; set; }
+
+    /// <summary>From the latest telemetry; null for devices that do not report it.</summary>
+    public BoardStatus? Board { get; set; }
 
     public DateTimeOffset CreatedAt { get; init; }
 }

@@ -42,7 +42,26 @@ public static class TestHelpers
     }
 
     public static TelemetryPayload SampleTelemetry(double levelPct = 64.2) =>
-        new(levelPct, 38.5, 12, 6.9, true, 31, 0, 142.7, -61, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 18.4);
+        new(Rssi: -61, LevelPct: levelPct, SoilPct: 31, AirTempC: 23.4, AirHumidityPct: 45,
+            Ts: DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+    /// <summary>What the ESP32 board sends, copied from the connection guide (docs/mqtt.md).</summary>
+    public const string Esp32Telemetry =
+        """
+        {
+          "levelPct": 64, "soilPct": 31, "light1Pct": 72, "light2Pct": 70,
+          "airTempC": 23.4, "airHumidityPct": 45, "rssi": -61, "ts": 1798380000,
+          "uptimeS": 3600, "auto": false, "pump1": false, "pump2": false,
+          "pumpReason": "auto off", "lamp": false, "solarDeg": 90,
+          "sensors": {
+            "soil": {"raw": 2100, "status": "ok"},
+            "water": {"raw": 1280, "status": "ok"},
+            "light1": {"raw": 2948},
+            "light2": {"raw": 2867},
+            "air": {"status": "ok"}
+          }
+        }
+        """;
 }
 
 /// <summary>
@@ -143,7 +162,7 @@ public static class TestData
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
-        foreach (var view in new[] { "readings_15m", "readings_1h" })
+        foreach (var view in new[] { "readings_15m", "readings_1h", "readings_air_15m", "readings_air_1h" })
         {
             await using var refresh = new NpgsqlCommand($"CALL refresh_continuous_aggregate('{view}', @from, @to)", connection);
             refresh.Parameters.AddWithValue("from", from);
@@ -168,9 +187,8 @@ public static class TestData
         {
             await using var insert = new NpgsqlCommand(
                 """
-                INSERT INTO readings (device_id, received_at, level_pct, level_cm, turbidity_ntu, ph, raining,
-                                      soil_pct, flow_lpm, flow_total_l, rssi)
-                VALUES (@id, @at, @level, 10, 5, 7, FALSE, 50, 0, 0, -60)
+                INSERT INTO readings (device_id, received_at, level_pct, soil_pct, rssi)
+                VALUES (@id, @at, @level, 50, -60)
                 """,
                 connection);
             insert.Parameters.AddWithValue("id", deviceId);

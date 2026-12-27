@@ -62,7 +62,8 @@ public sealed partial class RunIrrigationRule(
             AutoIrrigationRunning: irrigating && lastAccepted == CommandSource.Rule,
             commandPending,
             lastAuto?.CreatedAt,
-            now));
+            now,
+            BoardRunsIrrigation: e.Board?.Auto is not null));
 
         var (action, durationS) = decision switch
         {

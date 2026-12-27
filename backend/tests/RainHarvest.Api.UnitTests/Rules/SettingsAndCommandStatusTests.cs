@@ -9,15 +9,12 @@ public sealed class SettingsAndCommandStatusTests
     public void Defaults_are_valid() => Assert.Empty(DeviceSettings.Defaults("x").Validate());
 
     [Theory]
-    [InlineData("phMax", 7.0, 7.0, 30, 60, 60, 300)]
-    [InlineData("soilWetPct", 6.0, 8.5, 60, 60, 60, 300)]
-    [InlineData("irrigationDurationS", 6.0, 8.5, 30, 60, 400, 300)]
-    [InlineData("phMin", -1, 8.5, 30, 60, 60, 300)]
-    public void Inconsistent_settings_are_rejected(string field, double phMin, double phMax, double dry, double wet, int duration, int pumpMax)
+    [InlineData("soilWetPct", 60, 60, 60, 300)]
+    [InlineData("irrigationDurationS", 30, 60, 400, 300)]
+    [InlineData("soilDryPct", -1, 60, 60, 300)]
+    public void Inconsistent_settings_are_rejected(string field, double dry, double wet, int duration, int pumpMax)
     {
         var s = DeviceSettings.Defaults("x");
-        s.PhMin = phMin;
-        s.PhMax = phMax;
         s.SoilDryPct = dry;
         s.SoilWetPct = wet;
         s.IrrigationDurationS = duration;

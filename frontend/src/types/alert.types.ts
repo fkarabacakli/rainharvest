@@ -1,7 +1,8 @@
 export type AlertType =
-  | "WaterQualityBad"
   | "TankLow"
   | "DeviceOffline"
+  // Past alerts only: the sensors behind these are gone
+  | "WaterQualityBad"
   | "UnexpectedFlow"
   | "PumpNoFlow"
 

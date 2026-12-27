@@ -25,7 +25,7 @@ public sealed partial class DeviceSettingsService(
     /// </summary>
     public async Task<bool> PublishConfigAsync(DeviceSettings settings, CancellationToken cancellationToken)
     {
-        var payload = new ConfigPayload(settings.PhMin, settings.PhMax, settings.TurbidityMaxNtu, settings.LevelMinPct, settings.PumpMaxS);
+        var payload = new ConfigPayload(settings.LevelMinPct, settings.PumpMaxS);
         try
         {
             await publisher.PublishJsonAsync(MqttTopics.For(settings.DeviceId, MqttTopics.Config), payload, retain: true, cancellationToken);

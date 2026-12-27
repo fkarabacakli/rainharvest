@@ -31,13 +31,7 @@ A saved sample must retain its original measurement timestamp and stable ID:
       "ts": 1798132800,
       "replayed": true,
       "levelPct": 64.2,
-      "levelCm": 38.5,
-      "turbidityNtu": 12.0,
-      "ph": 6.9,
-      "raining": false,
       "soilPct": 31.0,
-      "flowLpm": 0.0,
-      "flowTotalL": 142.7,
       "rssi": -61
     }
 

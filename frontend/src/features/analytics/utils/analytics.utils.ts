@@ -4,6 +4,7 @@ import type {
   AnalyticsRange,
   AnalyticsChartPoint,
   AnalyticsSummaryData,
+  NumericValue,
 } from "@/types/analytics.types"
 
 export const ANALYTICS_RANGES: {
@@ -61,6 +62,22 @@ export function getAnalyticsDateRange(
   }
 }
 
+// Number(null) is 0, which would chart a missing sensor as a real zero
+function toNumber(
+  value: NumericValue | null | undefined
+): number | null {
+  return value === null || value === undefined
+    ? null
+    : Number(value)
+}
+
+export function hasMetric(
+  points: AnalyticsChartPoint[],
+  key: keyof AnalyticsChartPoint
+): boolean {
+  return points.some((point) => point[key] !== null)
+}
+
 export function transformAnalyticsPoints(
   points: AggregatePoint[]
 ): AnalyticsChartPoint[] {
@@ -70,32 +87,19 @@ export function transformAnalyticsPoints(
       timestamp: new Date(point.time).getTime(),
       samples: Number(point.samples),
 
-      tankLevel: Number(point.levelPct.avg),
-      tankMin: Number(point.levelPct.min),
-      tankMax: Number(point.levelPct.max),
+      tankLevel: toNumber(point.levelPct?.avg),
+      tankMin: toNumber(point.levelPct?.min),
+      tankMax: toNumber(point.levelPct?.max),
 
-      soilMoisture: Number(point.soilPct.avg),
-      soilMin: Number(point.soilPct.min),
-      soilMax: Number(point.soilPct.max),
+      soilMoisture: toNumber(point.soilPct?.avg),
+      soilMin: toNumber(point.soilPct?.min),
+      soilMax: toNumber(point.soilPct?.max),
 
-      ph: Number(point.ph.avg),
-      phMin: Number(point.ph.min),
-      phMax: Number(point.ph.max),
+      airTemperature: toNumber(point.airTempC?.avg),
+      airHumidity: toNumber(point.airHumidityPct?.avg),
+      light1: toNumber(point.light1PctAvg),
+      light2: toNumber(point.light2PctAvg),
 
-      turbidity: Number(point.turbidityNtu.avg),
-      turbidityMin: Number(point.turbidityNtu.min),
-      turbidityMax: Number(point.turbidityNtu.max),
-
-      temperature:
-        point.waterTempCAvg === null
-          ? null
-          : Number(point.waterTempCAvg),
-
-      flowRate: Number(point.flowLpmAvg),
-      maxFlowRate: Number(point.flowLpmMax),
-      totalWater: Number(point.flowTotalLMax),
-
-      raining: point.raining,
       rssi: Number(point.rssiAvg),
     }))
     .filter((point) =>
@@ -134,41 +138,6 @@ function weightedAverage(
     : null
 }
 
-function calculateWaterUsed(
-  points: AnalyticsChartPoint[]
-): number | null {
-  if (points.length < 2) {
-    return null
-  }
-
-  let total = 0
-
-  for (let i = 1; i < points.length; i++) {
-    const previous = points[i - 1].totalWater
-    const current = points[i].totalWater
-
-    if (
-      !Number.isFinite(previous) ||
-      !Number.isFinite(current) ||
-      previous < 0 ||
-      current < 0
-    ) {
-      return null
-    }
-
-    const difference = current - previous
-
-    if (difference < 0) {
-      // Counter reset: exact consumption is unknown.
-      return null
-    }
-
-    total += difference
-  }
-
-  return total
-}
-
 export function calculateAnalyticsSummary(
   points: AnalyticsChartPoint[]
 ): AnalyticsSummaryData {
@@ -183,31 +152,15 @@ export function calculateAnalyticsSummary(
       (point) => point.soilMoisture
     ),
 
-    averagePh: weightedAverage(
+    averageAirTemperature: weightedAverage(
       points,
-      (point) => point.ph
+      (point) => point.airTemperature
     ),
 
-    averageTurbidity: weightedAverage(
+    averageAirHumidity: weightedAverage(
       points,
-      (point) => point.turbidity
+      (point) => point.airHumidity
     ),
-
-    averageTemperature: weightedAverage(
-      points,
-      (point) => point.temperature
-    ),
-
-    averageFlowRate: weightedAverage(
-      points,
-      (point) => point.flowRate
-    ),
-
-    waterUsed: calculateWaterUsed(points),
-
-    rainBuckets: points.filter(
-      (point) => point.raining
-    ).length,
 
     totalSamples: points.reduce(
       (total, point) =>

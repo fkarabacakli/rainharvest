@@ -65,45 +65,69 @@ void setupTls() {
 
 ## `telemetry`
 
-Every 10 seconds. JSON field names are **camelCase**. Unknown fields are ignored, so fields can be added without breaking the contract.
+Every 5–10 seconds. JSON field names are **camelCase**. Unknown fields are ignored, so fields can be added without breaking the contract.
+
+**Only `rssi` is required.** A device leaves out what it has no sensor for or cannot read right now (sensor fault, not calibrated yet). It must never send `0` or a guess instead: the backend stores a missing value as "not measured" and never waters on it.
+
+What the ESP32 board sends:
 
 ```json
 {
-  "messageId": "node3-00000042",
-  "ts": 1763800000,
-  "replayed": false,
-  "levelPct": 64.2,
-  "levelCm": 38.5,
-  "turbidityNtu": 12.0,
-  "ph": 6.9,
-  "waterTempC": 18.4,
-  "raining": true,
+  "levelPct": 64,
   "soilPct": 31,
-  "flowLpm": 0.0,
-  "flowTotalL": 142.7,
-  "rssi": -61
+  "light1Pct": 72,
+  "light2Pct": 70,
+  "airTempC": 23.4,
+  "airHumidityPct": 45,
+  "rssi": -61,
+  "ts": 1798380000,
+  "uptimeS": 3600,
+  "auto": false,
+  "pump1": false,
+  "pump2": false,
+  "pumpReason": "auto off",
+  "lamp": false,
+  "solarDeg": 90,
+  "sensors": {
+    "soil": {"raw": 2100, "status": "ok"},
+    "water": {"raw": 1280, "status": "ok"},
+    "light1": {"raw": 2948},
+    "light2": {"raw": 2867},
+    "air": {"status": "ok"}
+  }
 }
 ```
 
-| Field | Type | Required | Valid range | Description |
-|---|---|---|---|---|
-| `levelPct` | number | yes | 0–100 | Tank fill level, % |
-| `levelCm` | number | yes | 0–1000 | Water height, cm |
-| `turbidityNtu` | number | yes | 0–5000 | Turbidity, NTU |
-| `ph` | number | yes | 0–14 | pH |
-| `raining` | bool | yes | | Whether the rain sensor is wet |
-| `soilPct` | number | yes | 0–100 | Soil moisture, % |
-| `flowLpm` | number | yes | 0–100 | Instantaneous outlet flow, L/min |
-| `flowTotalL` | number | yes | 0–1 000 000 | Total outflow since the device was powered on, L |
-| `rssi` | integer | yes | −127–0 | Wi-Fi signal, dBm |
-| `ts` | integer | no | | Device clock, Unix seconds. Ignored if NTP is not synced (before 2024) |
-| `waterTempC` | number | no | −20–80 | DS18B20 water temperature, °C |
-| `messageId` | string | no* | 1–96 printable characters | Stable sample ID; reuse unchanged on retries and replay |
-| `replayed` | bool | no | | True when sending a sample buffered during an outage |
+| Field | Type | Valid range | Description |
+|---|---|---|---|
+| `rssi` | integer, **required** | −127–0 | Wi-Fi signal, dBm |
+| `levelPct` | number | 0–100 | Tank fill level, % |
+| `soilPct` | number | 0–100 | Soil moisture, % |
+| `airTempC` | number | −40–80 | DHT11 air temperature, °C |
+| `airHumidityPct` | number | 0–100 | DHT11 relative humidity, % |
+| `light1Pct`, `light2Pct` | number | 0–100 | LDR readings, % of the ADC range |
+| `ts` | integer | | Device clock, Unix seconds. Ignored if NTP is not synced (before 2024) |
+| `uptimeS` | integer | ≥ 0 | Seconds since the board started |
+| `auto` | bool | | Whether the board's own automatic irrigation is on, see below |
+| `pump1`, `pump2`, `lamp` | bool | | Pump and streetlight outputs |
+| `pumpReason` | string | ≤ 64 characters | Why the pumps are in their current state |
+| `solarDeg` | number | 0–180 | Commanded angle of the solar platform; not measured |
+| `sensors` | object | ≤ 16 entries | Per sensor: `raw` (ADC value) and `status` (`ok`, `fault`, `uncalibrated`) |
 
-**Validation:** If a required field is missing, `null` or of the wrong type, or if any value is out of range, the backend drops **the whole message** and logs it. An out-of-range value means a wiring, calibration or firmware bug; storing it would corrupt averages and rules.
+`auto`, `pump1`, `pump2`, `pumpReason`, `lamp`, `solarDeg`, `uptimeS` and `sensors` describe the board itself. Only their latest values are kept (`device.board` in the API); the measurements are stored as history.
 
-**Time:** `received_at` remains the server receive time and TimescaleDB partition key. The original ESP32 measurement time is stored in `device_ts` when its clock is synchronized. Replayed readings are marked `is_recovered = true`; they stay available as history but do not trigger current irrigation or flow-anomaly rules.
+**Automatic irrigation:** a board that sends `auto`, whether `true` or `false`, decides about automatic irrigation itself. The backend's rule never sends it a command; commands from people still go through. Without `auto`, the backend's rule waters the device, and only when both `soilPct` and `levelPct` are present.
+
+For devices that buffer readings during an outage (the current board does not, so those readings are lost):
+
+| Field | Type | Valid range | Description |
+|---|---|---|---|
+| `messageId` | string | 1–96 printable characters | Stable sample ID; reuse unchanged on retries and replay. Required with `replayed` |
+| `replayed` | bool | | True when sending a sample buffered during an outage |
+
+**Validation:** If `rssi` is missing or `null`, if a field has the wrong type, or if any value is out of range, the backend drops **the whole message** and logs it. An out-of-range value means a wiring, calibration or firmware bug; storing it would corrupt averages and rules.
+
+**Time:** `received_at` remains the server receive time and TimescaleDB partition key. The original ESP32 measurement time is stored in `device_ts` when its clock is synchronized. Replayed readings are marked `is_recovered = true`; they stay available as history but do not trigger irrigation or alerts.
 
 **Offline recovery:** Devices that support a persistent queue should assign each sample a stable `messageId`, save the sample and original `ts` to flash, and resend it with `replayed: true` after reconnecting. Use QoS 1 and remove a queued sample only after its matching publish acknowledgement. The backend stores a receipt unique to `(deviceId, messageId)`; repeated delivery is ignored. Older firmware may omit these two fields and remains compatible, but does not receive replay-level de-duplication.
 
@@ -124,12 +148,13 @@ Plain text, case-insensitive: `online` or `offline`.
 
 | `action` | `durationS` | What the device must do |
 |---|---|---|
-| `irrigate` | required | Open valve → start pump → when the time is up, stop pump → close valve |
-| `stop` | — | Stop the running irrigation or pump, close the valve |
-| `pump_on` | required | Maintenance: start the pump (the valve must be open) |
-| `pump_off` | — | Maintenance: stop the pump |
-| `valve_open` | — | Maintenance: open the valve |
-| `valve_close` | — | Maintenance: close the valve (reject if the pump is running) |
+| `irrigate` | required | Start both pumps; stop them when the time is up |
+| `stop` | — | Stop the pumps, whoever started them |
+| `pump_on` | required | Same as `irrigate` |
+| `pump_off` | — | Same as `stop` |
+| `lid_open`, `lid_close` | — | Move the tank lid. Only sent when a person asks for it |
+
+The lid position is not measured, so `completed` for a lid command means the servo was told to move.
 
 The duration is always capped by `config.pumpMaxS`. Unknown fields are ignored.
 
@@ -137,37 +162,37 @@ The duration is always capped by `config.pumpMaxS`. Unknown fields are ignored.
 
 | `reason` | When |
 |---|---|
-| `tank_empty` | The tank is below `config.levelMinPct` |
-| `water_quality` | pH outside `config.phMin`–`phMax`, or turbidity above `config.turbidityMaxNtu` |
-| `valve_closed` | `pump_on` while the valve is closed |
-| `pump_running` | `valve_close` while the pump is running |
-| `busy` | Irrigation or the pump is already running |
-| `invalid` | Missing/invalid duration, unknown `action`, no sensor reading yet |
+| `tank_empty` | The tank is at or below `config.levelMinPct` |
+| `busy` | The pumps are already running |
+| `invalid` | Missing/invalid duration, unknown or unsupported `action`, no sensor reading yet, lid angles not set on the board |
 
 ## `state` (device → backend, QoS 1, **retain**)
 
-Published on every change and after every connection. The device is the source of truth for pump and valve state.
+Published on every change and after every connection. The device is the source of truth for the pumps and the lid.
 
 ```json
-{"pumpOn": true, "valveOpen": true, "irrigating": true,
+{"pumpOn": true, "irrigating": true, "lid": "closed",
  "lastCommandId": "0193a0b4-…", "lastCommandResult": "accepted", "reason": null}
 ```
 
 | Field | Description |
 |---|---|
-| `pumpOn`, `valveOpen`, `irrigating` | Current state (required) |
+| `pumpOn`, `irrigating` | Current state (required) |
+| `lid` | `open`, `closed`, `moving` or `unknown`; left out by devices without a lid (optional) |
 | `lastCommandId` | The command this change responds to (optional) |
 | `lastCommandResult` | `accepted` (started), `rejected`, `completed` (finished or stopped) |
 | `reason` | For `rejected`, from the table above; for `completed`, `tank_empty` if it stopped early because the tank ran empty |
 
-**Flow example** (`irrigate`): command arrives → `accepted` with `{pumpOn: true, valveOpen: true, irrigating: true}` → time is up → `completed` with everything `false`. If a `stop` arrives, first `completed` is published for the interrupted command, then `completed` for the `stop` itself.
+The board also sends `valveOpen`, a leftover from an earlier design with a valve. It is ignored.
+
+**Flow example** (`irrigate`): command arrives → `accepted` with `{pumpOn: true, irrigating: true}` → time is up → `completed` with everything `false`. If a `stop` arrives, first `completed` is published for the interrupted command, then `completed` for the `stop` itself.
 
 The backend only moves a command's status forward (`Sent → Accepted → Completed`), so a re-delivered retained message causes no problems. A command with no response within 30 seconds is marked `Expired`; a late response corrects it.
 
 ## `config` (backend → device, QoS 1, **retain**)
 
 ```json
-{"phMin": 6.0, "phMax": 8.5, "turbidityMaxNtu": 25, "levelMinPct": 15, "pumpMaxS": 300}
+{"levelMinPct": 15, "pumpMaxS": 300}
 ```
 
 - These are the device's own safety limits. It must enforce them even when the backend is unreachable.

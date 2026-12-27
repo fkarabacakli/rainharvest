@@ -5,11 +5,11 @@ namespace RainHarvest.Api.UnitTests.Rules;
 
 public sealed class AlertRuleTests
 {
-    private static readonly DeviceSettings Settings = DeviceSettings.Defaults("node1"); // pH 6–8.5, turbidity ≤25, level ≥15
+    private static readonly DeviceSettings Settings = DeviceSettings.Defaults("node1"); // level ≥15
 
-    private static Reading Reading(double ph = 7, double turbidity = 5, double level = 70) => new()
+    private static Reading Reading(double? level = 70) => new()
     {
-        DeviceId = "node1", ReceivedAt = DateTimeOffset.UnixEpoch, Ph = ph, TurbidityNtu = turbidity, LevelPct = level,
+        DeviceId = "node1", ReceivedAt = DateTimeOffset.UnixEpoch, LevelPct = level,
     };
 
     private static IReadOnlyList<AlertRule.Change> Eval(Reading r, params AlertType[] open) =>
@@ -17,30 +17,6 @@ public sealed class AlertRuleTests
 
     [Fact]
     public void Good_readings_change_nothing() => Assert.Empty(Eval(Reading()));
-
-    [Theory]
-    [InlineData(5.9, 5)]
-    [InlineData(8.6, 5)]
-    [InlineData(7, 25.1)]
-    public void Bad_water_raises_once(double ph, double turbidity)
-    {
-        var change = Assert.Single(Eval(Reading(ph, turbidity)));
-        Assert.Equal((AlertType.WaterQualityBad, true), (change.Type, change.Raise));
-        Assert.Contains("Irrigation is held back", change.Message);
-
-        Assert.Empty(Eval(Reading(ph, turbidity), AlertType.WaterQualityBad));
-    }
-
-    [Theory]
-    [InlineData(6.05, 5, false)]  // back in range but inside the margin: keep it open
-    [InlineData(7, 23, false)]    // turbidity above 90 % of the limit
-    [InlineData(6.1, 22.5, true)] // clear with margin
-    public void Water_alert_resolves_only_with_margin(double ph, double turbidity, bool resolves)
-    {
-        var changes = Eval(Reading(ph, turbidity), AlertType.WaterQualityBad);
-
-        Assert.Equal(resolves, changes.Any(c => c is { Type: AlertType.WaterQualityBad, Raise: false }));
-    }
 
     [Fact]
     public void Tank_low_raises_below_minimum_and_resolves_five_points_above()
@@ -51,13 +27,19 @@ public sealed class AlertRuleTests
     }
 
     [Fact]
-    public void Both_problems_at_once_raise_two_alerts() =>
-        Assert.Equal(2, Eval(Reading(ph: 5, level: 10)).Count(c => c.Raise));
+    public void Tank_low_is_raised_only_once() => Assert.Empty(Eval(Reading(level: 10), AlertType.TankLow));
 
     [Fact]
-    public void Offline_is_critical_others_are_warnings()
+    public void A_missing_level_neither_raises_nor_resolves()
+    {
+        Assert.Empty(Eval(Reading(level: null)));
+        Assert.Empty(Eval(Reading(level: null), AlertType.TankLow));
+    }
+
+    [Fact]
+    public void Offline_is_critical_low_tank_is_a_warning()
     {
         Assert.Equal(AlertSeverity.Critical, AlertService.SeverityOf(AlertType.DeviceOffline));
-        Assert.Equal(AlertSeverity.Warning, AlertService.SeverityOf(AlertType.WaterQualityBad));
+        Assert.Equal(AlertSeverity.Warning, AlertService.SeverityOf(AlertType.TankLow));
     }
 }

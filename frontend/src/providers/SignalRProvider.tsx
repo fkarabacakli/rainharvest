@@ -20,15 +20,22 @@ import {
   type SignalRStatus,
 } from "@/providers/signalr-context"
 
+import { showAlertToast } from "@/features/alerts/utils/alertToasts"
+
+import type { Alert } from "@/types/alert.types"
+
 import type {
+  BoardStatus,
   Device,
   DeviceDetail,
+  LidState,
   Reading,
 } from "@/types/device.types"
 
 interface ReadingReceivedEvent {
   deviceId: string
   reading: Reading
+  board: BoardStatus | null
 }
 
 interface DeviceStatusChangedEvent {
@@ -40,9 +47,9 @@ interface DeviceStatusChangedEvent {
 interface ActuatorStateChangedEvent {
   deviceId: string
   pumpOn: boolean
-  valveOpen: boolean
   irrigating: boolean
   at: string
+  lid: LidState | null
 }
 
 interface SignalRProviderProps {
@@ -96,6 +103,12 @@ export function SignalRProvider({
         if (disposed) return
 
         const { deviceId, reading } = event
+
+        // A recovered reading is from the past and says nothing about the board now
+        const board = reading.isRecovered
+          ? {}
+          : { board: event.board }
+
 queryClient.setQueryData<Device[]>(
   ["devices"],
   (previous) =>
@@ -103,6 +116,7 @@ queryClient.setQueryData<Device[]>(
       device.id === deviceId
         ? {
             ...device,
+            ...board,
             lastSeenAt: reading.receivedAt,
           }
         : device
@@ -122,6 +136,7 @@ queryClient.setQueryData<Device[]>(
   ...previous,
   device: {
     ...previous.device,
+    ...board,
     lastSeenAt: reading.receivedAt,
   },
   latestReading: reading,
@@ -175,9 +190,9 @@ queryClient.setQueryData<Device[]>(
 
         const actuators = {
           pumpOn: event.pumpOn,
-          valveOpen: event.valveOpen,
           irrigating: event.irrigating,
           reportedAt: event.at,
+          lid: event.lid,
         }
 
         queryClient.setQueryData<Device[]>(
@@ -228,8 +243,15 @@ queryClient.setQueryData<Device[]>(
       })
     }
 
-    hub.on("AlertRaised", refreshAlerts)
-    hub.on("AlertResolved", refreshAlerts)
+    function notifyAlert(alert: Alert) {
+      if (disposed) return
+
+      showAlertToast(alert)
+      refreshAlerts()
+    }
+
+    hub.on("AlertRaised", notifyAlert)
+    hub.on("AlertResolved", notifyAlert)
     hub.on("AlertAcknowledged", refreshAlerts)
 
     // Connection lifecycle

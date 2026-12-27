@@ -1,6 +1,6 @@
 # RainHarvest
 
-Smart rainwater harvesting and irrigation management system. ESP32 devices send sensor data over MQTT; the backend stores it, runs the irrigation and water-quality rules, and serves a REST + SignalR API to the web panel.
+Smart rainwater harvesting and irrigation management system. ESP32 devices send sensor data over MQTT; the backend stores it, runs the irrigation and alert rules, and serves a REST + SignalR API to the web panel.
 
 | Folder | What |
 |---|---|
@@ -30,7 +30,7 @@ The first run takes a few minutes because images are downloaded and built. Then:
 | API documentation (Scalar) | http://localhost:5255/scalar/ |
 | Health check | http://localhost:5255/health |
 
-Five services run: **web** (the panel, served by nginx, which also proxies `/api` and `/hubs` to the API), **api**, **simulator** (two fake devices: `node1`, `node2`), **db** (PostgreSQL + TimescaleDB) and **mosquitto** (MQTT broker).
+Five services run: **web** (the panel, served by nginx, which also proxies `/api` and `/hubs` to the API), **api**, **simulator** (two fake ESP32 boards: `node1` is watered from the panel, `node2` waters itself), **db** (PostgreSQL + TimescaleDB) and **mosquitto** (MQTT broker).
 
 ### Login credentials (local development only)
 
@@ -148,7 +148,7 @@ void connectMqtt() {
 Copy [.env.example](.env.example) to `.env` (next to `docker-compose.yml`) to change ports, credentials or the simulator scenario. For example:
 
 ```bash
-SIM_SCENARIO=drought   # normal | rain | drought | bad-water | flaky | leak | blocked-pipe
+SIM_SCENARIO=flaky     # normal | drought | flaky; one for all devices, or one per device: normal,drought
 WEB_PORT=8081
 ```
 

@@ -93,24 +93,29 @@ public sealed partial class IngestTelemetry(
             return;
         }
 
+        var board = payload.Replayed ? null : BoardStatus.From(payload, receivedAt);
+        if (!payload.Replayed)
+        {
+            // Devices that never report a board status are not written to on every message.
+            await db.Devices.Where(d => d.Id == deviceId && (board != null || d.Board != null))
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Board, board), cancellationToken);
+        }
+
         var reading = new Reading
         {
             DeviceId = deviceId,
             ReceivedAt = receivedAt,
             DeviceTs = deviceTs,
             LevelPct = payload.LevelPct,
-            LevelCm = payload.LevelCm,
-            TurbidityNtu = payload.TurbidityNtu,
-            Ph = payload.Ph,
-            WaterTempC = payload.WaterTempC,
-            Raining = payload.Raining,
             SoilPct = payload.SoilPct,
-            FlowLpm = payload.FlowLpm,
-            FlowTotalL = payload.FlowTotalL,
+            AirTempC = payload.AirTempC,
+            AirHumidityPct = payload.AirHumidityPct,
+            Light1Pct = payload.Light1Pct,
+            Light2Pct = payload.Light2Pct,
             Rssi = payload.Rssi,
             IsRecovered = payload.Replayed,
         };
-        await events.PublishAsync(new TelemetryReceived(reading), cancellationToken);
+        await events.PublishAsync(new TelemetryReceived(reading, board), cancellationToken);
     }
 
     private Task<int> InsertReadingAsync(
@@ -121,11 +126,10 @@ public sealed partial class IngestTelemetry(
         CancellationToken cancellationToken) =>
         db.Database.ExecuteSqlInterpolatedAsync(
             $"""
-            INSERT INTO readings (device_id, received_at, device_ts, level_pct, level_cm, turbidity_ntu, ph,
-                                  water_temp_c, raining, soil_pct, flow_lpm, flow_total_l, rssi, is_recovered)
-            VALUES ({deviceId}, {receivedAt}, {deviceTs}, {payload.LevelPct}, {payload.LevelCm},
-                    {payload.TurbidityNtu}, {payload.Ph}, {payload.WaterTempC}, {payload.Raining},
-                    {payload.SoilPct}, {payload.FlowLpm}, {payload.FlowTotalL}, {payload.Rssi}, {payload.Replayed})
+            INSERT INTO readings (device_id, received_at, device_ts, level_pct, soil_pct, air_temp_c, air_humidity_pct,
+                                  light1pct, light2pct, rssi, is_recovered)
+            VALUES ({deviceId}, {receivedAt}, {deviceTs}, {payload.LevelPct}, {payload.SoilPct}, {payload.AirTempC},
+                    {payload.AirHumidityPct}, {payload.Light1Pct}, {payload.Light2Pct}, {payload.Rssi}, {payload.Replayed})
             ON CONFLICT DO NOTHING
             """,
             cancellationToken);

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using MQTTnet;
 using MQTTnet.Protocol;
 using RainHarvest.Contracts;
@@ -20,9 +21,14 @@ public sealed class SimulatedDevice(string deviceId, SimulatorOptions options, S
     private static readonly TimeSpan FlakyDowntime = TimeSpan.FromSeconds(10);
 
     private readonly DeviceModel _model = new(new Random(seed), scenario);
-    private readonly DeviceController _controller = new();
-    private readonly OfflineTelemetryBuffer _offlineBuffer = new();
+    private readonly DeviceController _controller = new(scenario.Auto);
     private readonly Lock _gate = new();
+
+    // Leaves out what the device does not measure, like the firmware does.
+    private static readonly JsonSerializerOptions TelemetryJson = new(MqttJson.Options)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private IMqttClient? _client;
@@ -50,7 +56,7 @@ public sealed class SimulatedDevice(string deviceId, SimulatorOptions options, S
                     _model.Advance(now, now - lastSimulated, pumpSeconds);
                     lastSimulated = now;
 
-                    sample = _model.Sample(now, DateTimeOffset.UtcNow, _controller.PumpOn);
+                    sample = _model.Sample(now, DateTimeOffset.UtcNow, _controller);
                     _latest = sample;
                     changes = _controller.Tick(sample, now);
                 }
@@ -60,23 +66,17 @@ public sealed class SimulatedDevice(string deviceId, SimulatorOptions options, S
                 {
                     try
                     {
-                        await FlushBufferedTelemetryAsync(stoppingToken);
-                        await PublishTelemetryAsync(sample, replayed: false, stoppingToken);
+                        await PublishTelemetryAsync(sample, stoppingToken);
                         await PublishStatesAsync(changes, stoppingToken);
-                        Log($"telemetry level={sample.LevelPct}% soil={sample.SoilPct}% ph={sample.Ph} " +
-                            $"turbidity={sample.TurbidityNtu} rain={(sample.Raining ? "yes" : "no")} " +
-                            $"pump={(_controller.PumpOn ? "on" : "off")} flow={sample.FlowTotalL}L");
+                        Log($"telemetry level={sample.LevelPct}% soil={sample.SoilPct}% air={sample.AirTempC}C/{sample.AirHumidityPct}% " +
+                            $"light={sample.Light1Pct}/{sample.Light2Pct}% lid={_controller.Lid} pump={(_controller.PumpOn ? "on" : "off")} ({_controller.PumpReason})");
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
-                        QueueOfflineSample(sample);
-                        Log($"publish interrupted; buffered sample {sample.MessageId}: {ex.Message}");
+                        Log($"publish interrupted; reading lost: {ex.Message}");
                     }
                 }
-                else
-                {
-                    QueueOfflineSample(sample);
-                }
+                // Like the board, a reading taken while offline is lost.
             }
             while (await timer.WaitForNextTickAsync(stoppingToken));
         }
@@ -160,32 +160,10 @@ public sealed class SimulatedDevice(string deviceId, SimulatorOptions options, S
         }
     }
 
-    private async Task FlushBufferedTelemetryAsync(CancellationToken cancellationToken)
-    {
-        while (_offlineBuffer.TryPeek(out var buffered))
-        {
-            await PublishTelemetryAsync(buffered, replayed: true, cancellationToken);
-            _offlineBuffer.Acknowledge();
-            Log($"recovered buffered sample {buffered.MessageId}; {_offlineBuffer.Count} remain");
-        }
-    }
-
-    private void QueueOfflineSample(TelemetryPayload sample)
-    {
-        if (_offlineBuffer.TryEnqueue(sample))
-        {
-            Log($"buffered sample {sample.MessageId}; {_offlineBuffer.Count} queued");
-        }
-        else
-        {
-            Log($"offline telemetry buffer is full; newest sample {sample.MessageId} was dropped");
-        }
-    }
-
-    private Task PublishTelemetryAsync(TelemetryPayload sample, bool replayed, CancellationToken cancellationToken) =>
+    private Task PublishTelemetryAsync(TelemetryPayload sample, CancellationToken cancellationToken) =>
         PublishAsync(
             MqttTopics.Telemetry,
-            JsonSerializer.SerializeToUtf8Bytes(sample with { Replayed = replayed }, MqttJson.Options),
+            JsonSerializer.SerializeToUtf8Bytes(sample, TelemetryJson),
             retain: false,
             cancellationToken);
 
@@ -203,7 +181,7 @@ public sealed class SimulatedDevice(string deviceId, SimulatorOptions options, S
                         _controller.Config = config;
                     }
 
-                    Log($"config pH {config.PhMin}-{config.PhMax}, turbidity ≤{config.TurbidityMaxNtu}, level ≥{config.LevelMinPct}%, pump ≤{config.PumpMaxS}s");
+                    Log($"config level ≥{config.LevelMinPct}%, pump ≤{config.PumpMaxS}s");
                 }
 
                 return;

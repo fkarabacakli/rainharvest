@@ -19,30 +19,17 @@ import {
 
 import { useCommands } from "@/hooks/useCommands"
 
+import {
+  ACTION_LABELS,
+  describeReason,
+} from "@/features/irrigation/utils/command.utils"
+
 import CommandStatusBadge from "@/features/irrigation/components/CommandStatusBadge"
 
 interface CommandHistoryProps {
   deviceId: string
 }
 
-const actionLabels: Record<string, string> = {
-  irrigate: "Start Irrigation",
-  stop: "Stop Irrigation",
-  pump_on: "Pump On",
-  pump_off: "Pump Off",
-  valve_open: "Open Valve",
-  valve_close: "Close Valve",
-}
-
-const reasonLabels: Record<string, string> = {
-  tank_empty: "Tank level too low",
-  water_quality: "Unsafe water quality",
-  valve_closed: "Water valve is closed",
-  pump_running: "Pump is already running",
-  busy: "Device is busy",
-  invalid: "Invalid command",
-  publish_failed: "Failed to deliver command to device",
-}
 export default function CommandHistory({
   deviceId,
 }: CommandHistoryProps) {
@@ -158,7 +145,7 @@ export default function CommandHistory({
                     <TableRow key={command.id}>
 
                       <TableCell className="font-medium">
-                        {actionLabels[command.action] ??
+                        {ACTION_LABELS[command.action] ??
                           command.action}
                       </TableCell>
 
@@ -180,8 +167,10 @@ export default function CommandHistory({
 
                       <TableCell className="text-sm text-slate-500">
                         {command.statusReason
-                          ? reasonLabels[command.statusReason] ??
-                            command.statusReason
+                          ? describeReason(
+                              command.action,
+                              command.statusReason
+                            )
                           : command.reason ?? "—"}
                       </TableCell>
 

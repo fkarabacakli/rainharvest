@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using RainHarvest.Api.Domain;
 using RainHarvest.Api.Features.Devices;
 using RainHarvest.Api.Features.Telemetry;
 using RainHarvest.Api.IntegrationTests.Infrastructure;
@@ -37,9 +38,8 @@ public sealed class TelemetryIngestTests(ApiFixture fixture) : IAsyncLifetime
 
         var latest = await EventuallyAsync(() => TryGetAsync<ReadingDto>($"/api/v1/devices/{deviceId}/readings/latest"));
         Assert.Equal(64.2, latest.LevelPct);
-        Assert.Equal(6.9, latest.Ph);
-        Assert.Equal(18.4, latest.WaterTempC);
-        Assert.True(latest.Raining);
+        Assert.Equal(23.4, latest.AirTempC);
+        Assert.Null(latest.Light1Pct); // not sent: unknown, not zero
         Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(sent.Ts!.Value), latest.DeviceTs);
         Assert.InRange(latest.ReceivedAt, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddSeconds(5));
 
@@ -83,6 +83,53 @@ public sealed class TelemetryIngestTests(ApiFixture fixture) : IAsyncLifetime
 
         var page = await _http.GetFromJsonAsync<GetReadings.Response>($"/api/v1/devices/{deviceId}/readings", Json);
         Assert.Single(page!.Items);
+    }
+
+    [Fact]
+    public async Task Esp32_record_is_stored_with_the_boards_own_status()
+    {
+        var deviceId = NewDeviceId();
+
+        await _device.PublishRawAsync(deviceId, MqttTopics.Telemetry, Esp32Telemetry);
+
+        var detail = await EventuallyAsync(async () => (await TryGetAsync<GetDevice.Response>($"/api/v1/devices/{deviceId}"))
+            is { LatestReading: not null, Device.Board: not null } r ? r : null);
+        var reading = detail.LatestReading!;
+        Assert.Equal((64, 31, 23.4, 45, 72, 70, -61),
+            (reading.LevelPct, reading.SoilPct, reading.AirTempC, reading.AirHumidityPct, reading.Light1Pct, reading.Light2Pct, reading.Rssi));
+
+        var board = detail.Device.Board!;
+        Assert.Equal((3600, false, false, false, "auto off", false, 90),
+            (board.UptimeS, board.Auto, board.Pump1, board.Pump2, board.PumpReason, board.Lamp, board.SolarDeg));
+        Assert.Equal(new SensorReport(2100, "ok"), board.Sensors!["soil"]);
+        Assert.Equal(new SensorReport(null, "ok"), board.Sensors["air"]);
+    }
+
+    [Fact]
+    public async Task Board_status_follows_the_newest_live_message_only()
+    {
+        var deviceId = NewDeviceId();
+        Task<GetReadings.Response> ReadingsReach(int count) =>
+            EventuallyAsync(async () => (await TryGetAsync<GetReadings.Response>($"/api/v1/devices/{deviceId}/readings"))
+                is { } page && page.Items.Count == count ? page : null);
+        // The status is written right after the reading, so wait for it instead of reading it once.
+        Task<GetDevice.Response> BoardIs(Func<BoardStatus?, bool> expected) =>
+            EventuallyAsync(async () => await TryGetAsync<GetDevice.Response>($"/api/v1/devices/{deviceId}")
+                is { } r && expected(r.Device.Board) ? r : null);
+
+        await _device.PublishTelemetryAsync(deviceId, new TelemetryPayload(Rssi: -60, Lamp: true));
+        await BoardIs(b => b?.Lamp == true);
+
+        // A recovered sample describes the past, so it must not change the current state.
+        await _device.PublishTelemetryAsync(deviceId, new TelemetryPayload(Rssi: -60, Lamp: false,
+            Ts: DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds(), MessageId: "m1", Replayed: true));
+        await ReadingsReach(2);
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        await BoardIs(b => b?.Lamp == true);
+
+        await _device.PublishTelemetryAsync(deviceId, SampleTelemetry());
+        await BoardIs(b => b is null);
+        await ReadingsReach(3);
     }
 
     [Fact]

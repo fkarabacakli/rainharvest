@@ -34,13 +34,16 @@ void Stop(PosixSignalContext context)
 }
 
 Console.WriteLine(
-    $"Simulating {string.Join(", ", options.Devices)} ({options.Scenario}) against {options.Host}:{options.Port}, " +
+    $"Simulating {string.Join(", ", options.Devices.Select((id, i) => $"{id} ({options.ScenarioOf(i).Name})"))} against {options.Host}:{options.Port}, " +
     $"every {options.Interval.TotalSeconds:0.#}s at {options.Speed}x. Ctrl+C to stop.");
 
 var baseSeed = options.Seed ?? Environment.TickCount;
-var scenario = Scenario.All[options.Scenario];
-Console.WriteLine($"Scenario '{scenario.Name}': {scenario.Description}.");
-var devices = options.Devices.Select((id, i) => new SimulatedDevice(id, options, scenario, baseSeed + i)).ToList();
+foreach (var scenario in options.Devices.Select((_, i) => options.ScenarioOf(i)).Distinct())
+{
+    Console.WriteLine($"Scenario '{scenario.Name}': {scenario.Description}.");
+}
+
+var devices = options.Devices.Select((id, i) => new SimulatedDevice(id, options, options.ScenarioOf(i), baseSeed + i)).ToList();
 try
 {
     await Task.WhenAll(devices.Select(d => d.RunAsync(stopping.Token)));

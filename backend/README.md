@@ -85,10 +85,10 @@ const connection = new HubConnectionBuilder()
 
 // Event names must be spelled exactly like this (case-sensitive).
 connection.on("ReadingReceived", ({ deviceId, reading }) => {
-  // reading: { receivedAt, levelPct, soilPct, ph, turbidityNtu, raining, flowLpm, flowTotalL, ... }
+  // reading: { receivedAt, levelPct, soilPct, airTempC, airHumidityPct, light1Pct, light2Pct, ... }
 });
 connection.on("DeviceStatusChanged", ({ deviceId, isOnline, at }) => { /* update the online badge */ });
-connection.on("ActuatorStateChanged", ({ deviceId, pumpOn, valveOpen, irrigating }) => { /* pump/valve icon */ });
+connection.on("ActuatorStateChanged", ({ deviceId, pumpOn, irrigating, lid }) => { /* pump and lid icons */ });
 connection.on("CommandUpdated", (command) => { /* command.status: Sent → Accepted → Completed (or Rejected/Expired) */ });
 connection.on("AlertRaised", (alert) => { /* show a notification: alert.message, alert.severity */ });
 connection.on("AlertResolved", (alert) => { /* remove the alert from the list */ });
@@ -106,13 +106,13 @@ await connection.start();
 |---|---|---|
 | `ReadingReceived` | Every ~5–10 s from each device | Add a point to the chart, update the values on the cards |
 | `DeviceStatusChanged` | A device connected/disconnected | Online/offline badge |
-| `ActuatorStateChanged` | Pump or valve state changed | Pump/valve icons, "irrigating" indicator |
+| `ActuatorStateChanged` | Pump or lid state changed | Pump and lid icons, "irrigating" indicator |
 | `CommandUpdated` | A command was sent or its status changed | State of the "Irrigate" button: pending → started → done/rejected |
 | `AlertRaised` | New alert | Notification/toast |
 | `AlertResolved` | The cause of the alert went away | Remove the alert from the active list |
 | `AlertAcknowledged` | Someone acknowledged the alert | "Seen" marker |
 
-Payloads have the same shape as the REST responses: `CommandUpdated` = the `GET .../commands/{id}` response, `Alert*` = an item of `GET /alerts`. Field names are camelCase, enums are strings (`"Accepted"`, `"WaterQualityBad"`). Detailed contract: [docs/realtime.md](docs/realtime.md).
+Payloads have the same shape as the REST responses: `CommandUpdated` = the `GET .../commands/{id}` response, `Alert*` = an item of `GET /alerts`. Field names are camelCase, enums are strings (`"Accepted"`, `"TankLow"`). Detailed contract: [docs/realtime.md](docs/realtime.md).
 
 **Who receives what:** The server sends a user only the events of devices in the sites they are a member of; `admin` receives everything. You do not need to filter in the panel. If you are on a single device's page, filter events by `deviceId`.
 
@@ -127,14 +127,14 @@ const res = await fetch(`http://localhost:5255/api/v1/devices/${deviceId}/comman
 // 202: command sent. 409: device offline. 400: invalid request.
 const command = await res.json(); // command.id, command.status === "Sent"
 // Track the result through CommandUpdated events (match on command.id):
-// Accepted → irrigation started, Completed → finished, Rejected → command.statusReason (e.g. "water_quality")
+// Accepted → irrigation started, Completed → finished, Rejected → command.statusReason (e.g. "tank_empty")
 ```
 
 **To try it out:**
 
 1. Open the panel as the `demo` user and connect: `ReadingReceived` events start arriving every few seconds.
-2. Put `SIM_SCENARIO=drought` in `.env` in the repository root and run `docker compose up -d simulator`: shortly after, the backend irrigates automatically. `CommandUpdated` and `ActuatorStateChanged` events arrive.
-3. With `SIM_SCENARIO=bad-water`, `AlertRaised` (`WaterQualityBad`) arrives; switching back to `normal` brings `AlertResolved`.
+2. Wait a few minutes: the soil of `node2` (scenario `drought`) dries out and the simulated board waters on its own and `ActuatorStateChanged` events arrive.
+3. Put `SIM_SCENARIO=flaky` in `.env` in the repository root and run `docker compose up -d simulator`: `AlertRaised` (`DeviceOffline`) arrives when the device drops out, then `AlertResolved` when it is back.
 4. Send a command from Scalar (`POST /devices/node1/commands`): it shows up in the panel at the same time.
 
 **Watch out:**
@@ -147,11 +147,12 @@ const command = await res.json(); // command.id, command.status === "Sent"
 
 ### Changing the scenario
 
-The simulator's behavior is controlled by the `.env` file in the repository root (example: [.env.example](../.env.example)):
+The simulator sends what the ESP32 board sends and follows the same pump and lid rules. Its behavior is controlled by the `.env` file in the repository root (example: [.env.example](../.env.example)):
 
 ```bash
-SIM_SCENARIO=drought        # normal | rain | drought | bad-water | flaky
 SIM_DEVICES=node1,node2
+SIM_SCENARIO=normal,drought # normal | drought | flaky; one for all devices, or one per device
+SIM_SPEED=1                 # above 1, watering ends before the panel's countdown
 ```
 
 ```bash
@@ -160,13 +161,9 @@ docker compose up -d simulator
 
 | Scenario | What you should see in the panel |
 |---|---|
-| `normal` | Occasional rain, the tank fills, the soil dries slowly |
-| `rain` | Constant rain, no irrigation |
-| `drought` | The soil dries quickly → the backend irrigates automatically (`CommandUpdated`, `ActuatorStateChanged`) |
-| `bad-water` | pH ~5.2, turbidity ~60 → `WaterQualityBad` alert, irrigation is blocked |
-| `flaky` | The device disconnects every ~45 s → `DeviceOffline` opens/closes; buffered readings replay after reconnect |
-| `leak` | Flow stays above zero while pump is off and valve closed → `UnexpectedFlow` alert |
-| `blocked-pipe` | Drought triggers irrigation but flow stays near zero → `PumpNoFlow` alert |
+| `normal` | Hourly showers fill the tank, the soil dries slowly. The board's automatic irrigation is off; water from the panel |
+| `drought` | The soil dries quickly → the board waters on its own (`ActuatorStateChanged`; no command, because the board decided) |
+| `flaky` | The device disconnects every ~45 s → `DeviceOffline` opens/closes; readings from the gap are missing |
 
 ### Common commands
 
@@ -199,6 +196,7 @@ docker compose up -d db mosquitto                     # infrastructure only
 # from backend/
 dotnet run --project src/RainHarvest.Api              # http://localhost:5255/scalar
 dotnet run --project tools/RainHarvest.DeviceSimulator -- --devices node1 --scenario drought --speed 30
+dotnet run --project tools/RainHarvest.DeviceSimulator -- --devices rh-test   # another device id
 dotnet test                                           # integration tests require Docker (Testcontainers)
 ```
 

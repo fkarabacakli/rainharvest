@@ -2,22 +2,20 @@ using RainHarvest.Api.Domain;
 
 namespace RainHarvest.Api.Features.Telemetry;
 
+/// <summary>A null measurement: the device has no such sensor or could not read it.</summary>
 public sealed record ReadingDto(
     DateTimeOffset ReceivedAt,
     DateTimeOffset? DeviceTs,
-    double LevelPct,
-    double LevelCm,
-    double TurbidityNtu,
-    double Ph,
-    double? WaterTempC,
-    bool Raining,
-    double SoilPct,
-    double FlowLpm,
-    double FlowTotalL,
+    double? LevelPct,
+    double? SoilPct,
+    double? AirTempC,
+    double? AirHumidityPct,
+    double? Light1Pct,
+    double? Light2Pct,
     int Rssi,
     bool IsRecovered)
 {
     public static ReadingDto From(Reading r) => new(
-        r.ReceivedAt, r.DeviceTs, r.LevelPct, r.LevelCm, r.TurbidityNtu, r.Ph, r.WaterTempC,
-        r.Raining, r.SoilPct, r.FlowLpm, r.FlowTotalL, r.Rssi, r.IsRecovered);
+        r.ReceivedAt, r.DeviceTs, r.LevelPct, r.SoilPct,
+        r.AirTempC, r.AirHumidityPct, r.Light1Pct, r.Light2Pct, r.Rssi, r.IsRecovered);
 }

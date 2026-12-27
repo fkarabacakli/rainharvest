@@ -10,6 +10,7 @@ namespace RainHarvest.Api.Features.Rules;
 /// </summary>
 public static class IrrigationRule
 {
+    /// <param name="BoardRunsIrrigation">The board decides about automatic irrigation itself.</param>
     /// <param name="Irrigating">Device reports an irrigation sequence running.</param>
     /// <param name="AutoIrrigationRunning">The running irrigation was started by this rule (not by a user).</param>
     /// <param name="CommandPending">A command is still waiting for the device's answer.</param>
@@ -21,7 +22,8 @@ public static class IrrigationRule
         bool AutoIrrigationRunning,
         bool CommandPending,
         DateTimeOffset? LastAutoIrrigationAt,
-        DateTimeOffset Now);
+        DateTimeOffset Now,
+        bool BoardRunsIrrigation = false);
 
     public abstract record Decision(string Reason);
 
@@ -43,6 +45,11 @@ public static class IrrigationRule
             return new NoAction("automatic irrigation is off");
         }
 
+        if (i.BoardRunsIrrigation)
+        {
+            return new NoAction("the board runs its own automatic irrigation");
+        }
+
         if (i.CommandPending)
         {
             return new NoAction("waiting for the device to answer a command");
@@ -52,29 +59,30 @@ public static class IrrigationRule
         {
             // Hysteresis upper bound: end our own watering once the soil is wet.
             // A user's manual irrigation is left alone.
-            return i.AutoIrrigationRunning && r.SoilPct >= s.SoilWetPct
-                ? new Stop($"soil {F(r.SoilPct)}% reached {F(s.SoilWetPct)}%")
+            return i.AutoIrrigationRunning && r.SoilPct is { } wet && wet >= s.SoilWetPct
+                ? new Stop($"soil {F(wet)}% reached {F(s.SoilWetPct)}%")
                 : new NoAction("irrigation in progress");
         }
 
-        if (r.SoilPct >= s.SoilDryPct)
+        // Never water blind: a missing value is not "dry" and not "enough water".
+        if (r.SoilPct is not { } soil)
         {
-            return new NoAction($"soil {F(r.SoilPct)}% is not below {F(s.SoilDryPct)}%");
+            return new NoAction("no soil moisture reading");
         }
 
-        if (r.Raining)
+        if (r.LevelPct is not { } level)
         {
-            return new NoAction("it is raining");
+            return new NoAction("no tank level reading");
         }
 
-        if (r.LevelPct < s.LevelMinPct)
+        if (soil >= s.SoilDryPct)
         {
-            return new NoAction($"tank {F(r.LevelPct)}% is below {F(s.LevelMinPct)}%");
+            return new NoAction($"soil {F(soil)}% is not below {F(s.SoilDryPct)}%");
         }
 
-        if (!s.WaterQualityOk(r.Ph, r.TurbidityNtu))
+        if (level < s.LevelMinPct)
         {
-            return new NoAction($"water quality out of range (pH {F(r.Ph)}, turbidity {F(r.TurbidityNtu)} NTU)");
+            return new NoAction($"tank {F(level)}% is below {F(s.LevelMinPct)}%");
         }
 
         if (i.LastAutoIrrigationAt is { } last && i.Now - last < TimeSpan.FromSeconds(s.IrrigationCooldownS))
@@ -82,7 +90,7 @@ public static class IrrigationRule
             return new NoAction("cooldown since the last automatic irrigation");
         }
 
-        return new Irrigate(s.IrrigationDurationS, $"soil {F(r.SoilPct)}% < {F(s.SoilDryPct)}%");
+        return new Irrigate(s.IrrigationDurationS, $"soil {F(soil)}% < {F(s.SoilDryPct)}%");
     }
 
     private static string F(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);

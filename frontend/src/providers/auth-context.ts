@@ -11,6 +11,8 @@ export interface AuthContextType {
   isAuthenticated: boolean
   isLoading: boolean
   isAdmin: boolean
+  // The user was signed out by the server, not by choice
+  sessionExpired: boolean
   login: (credentials: LoginRequest) => Promise<void>
   logout: () => void
 }

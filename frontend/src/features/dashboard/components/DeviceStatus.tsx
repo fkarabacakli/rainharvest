@@ -2,9 +2,6 @@ import {
   Cpu,
   Wifi,
   WifiOff,
-  Droplets,
-  Power,
-  Sprout,
   Clock,
   LoaderCircle,
   AlertCircle,
@@ -13,6 +10,8 @@ import {
 import { useDevices } from "@/hooks/useDevices"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+
+import { getActuatorViews } from "@/features/devices/utils/actuators"
 
 export default function DeviceStatus() {
   const {
@@ -56,31 +55,8 @@ export default function DeviceStatus() {
       {!isLoading && !isError && (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {devices.map((device) => {
-            const actuators = device.actuators
 
-            const states = [
-              {
-                label: "Water Pump",
-                icon: Power,
-                active: actuators?.pumpOn,
-                activeLabel: "ON",
-                inactiveLabel: "OFF",
-              },
-              {
-                label: "Water Valve",
-                icon: Droplets,
-                active: actuators?.valveOpen,
-                activeLabel: "OPEN",
-                inactiveLabel: "CLOSED",
-              },
-              {
-                label: "Irrigation",
-                icon: Sprout,
-                active: actuators?.irrigating,
-                activeLabel: "ACTIVE",
-                inactiveLabel: "INACTIVE",
-              },
-            ]
+            const states = getActuatorViews(device)
 
             return (
               <Card
@@ -127,7 +103,7 @@ export default function DeviceStatus() {
                   <div className="space-y-3 border-t border-slate-100 pt-4">
                     {!device.isOnline && (
                       <p className="text-xs text-amber-600">
-                        Device offline. States may be outdated.
+                        Device offline. Its current state is not known.
                       </p>
                     )}
 
@@ -168,7 +144,7 @@ export default function DeviceStatus() {
                     Last seen:{" "}
                     {device.lastSeenAt
                       ? new Date(device.lastSeenAt).toLocaleString()
-                      : "Unknown"}
+                      : "Never"}
                   </div>
                 </CardContent>
               </Card>

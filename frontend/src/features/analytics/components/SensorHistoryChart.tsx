@@ -29,11 +29,10 @@ import type {
 type SensorMetric =
   | "tankLevel"
   | "soilMoisture"
-  | "ph"
-  | "turbidity"
-  | "temperature"
-  | "flowRate"
-  | "totalWater"
+  | "airTemperature"
+  | "airHumidity"
+  | "light1"
+  | "light2"
   | "rssi"
 
 interface SensorHistoryChartProps {

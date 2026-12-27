@@ -26,7 +26,6 @@ import {
 import { settingsApi } from "@/api/settings.api"
 import { useUpdateDeviceSettings } from "@/hooks/useDeviceSettings"
 
-import WaterQualitySettings from "./WaterQualitySettings"
 import TankSafetySettings from "./TankSafetySettings"
 import SoilMoistureSettings from "./SoilMoistureSettings"
 import IrrigationSettings from "./IrrigationSettings"
@@ -52,6 +51,8 @@ import type {
 interface DeviceSettingsFormProps {
   settings: DeviceSettings
   isAdmin: boolean
+  // The board decides about automatic irrigation and ignores its settings here
+  boardManaged: boolean
 }
 
 interface SettingsDraft {
@@ -67,6 +68,7 @@ interface ValidationProblem {
 export default function DeviceSettingsForm({
   settings,
   isAdmin,
+  boardManaged,
 }: DeviceSettingsFormProps) {
   const updateSettings = useUpdateDeviceSettings()
 
@@ -427,15 +429,28 @@ export default function DeviceSettingsForm({
         </div>
       )}
 
+      {boardManaged && (
+        <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
+
+          <Info className="mt-0.5 size-5 shrink-0 text-blue-600" />
+
+          <div>
+            <p className="text-sm font-semibold text-blue-800">
+              This board manages automatic irrigation itself
+            </p>
+
+            <p className="mt-1 text-xs text-blue-700">
+              Soil limits, the waiting time and automatic
+              irrigation on or off are set on the board and
+              cannot be changed from here.
+            </p>
+          </div>
+
+        </div>
+      )}
+
       {/* Settings Groups */}
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
-
-        <WaterQualitySettings
-          values={values}
-          errors={errors}
-          disabled={!isAdmin || isBusy || hasConflict}
-          onChange={handleChange}
-        />
 
         <TankSafetySettings
           values={values}
@@ -444,14 +459,17 @@ export default function DeviceSettingsForm({
           onChange={handleChange}
         />
 
-        <SoilMoistureSettings
-          values={values}
-          errors={errors}
-          disabled={!isAdmin || isBusy || hasConflict}
-          onChange={handleChange}
-        />
+        {!boardManaged && (
+          <SoilMoistureSettings
+            values={values}
+            errors={errors}
+            disabled={!isAdmin || isBusy || hasConflict}
+            onChange={handleChange}
+          />
+        )}
 
         <IrrigationSettings
+          boardManaged={boardManaged}
           values={values}
           errors={errors}
           disabled={!isAdmin || isBusy || hasConflict}
@@ -687,9 +705,8 @@ export default function DeviceSettingsForm({
               <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
 
               <p className="text-sm text-amber-700">
-                These settings affect water quality
-                protection, pump safety and automatic
-                irrigation behavior.
+                These settings affect pump safety and
+                automatic irrigation behavior.
               </p>
 
             </div>

@@ -1,6 +1,7 @@
 # Backend Plan — RainHarvest
 
 > Status: **Draft, awaiting approval.** Coding starts once M0 is approved.
+> **Historical plan.** The hardware changed since: there is no pH, turbidity, rain, flow or water temperature sensor and no valve. The current contract is [docs/mqtt.md](docs/mqtt.md).
 > Related: [../architecture.md](../architecture.md) (system architecture, MQTT contract), [../requirements.md](../requirements.md)
 
 ## 1. Purpose and scope

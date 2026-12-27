@@ -18,7 +18,7 @@ namespace RainHarvest.Api.Features.Commands;
 /// </summary>
 public sealed class SendCommand : IEndpoint
 {
-    /// <param name="Action">irrigate, stop, pump_on, pump_off, valve_open, valve_close.</param>
+    /// <param name="Action">irrigate, stop, pump_on, pump_off, lid_open, lid_close.</param>
     /// <param name="DurationS">Seconds; required for irrigate and pump_on, at most the device's pumpMaxS.</param>
     public sealed record Request(string Action, int? DurationS = null);
 

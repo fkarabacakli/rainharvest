@@ -1,9 +1,15 @@
-import { Navigate, Outlet } from "react-router-dom"
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+} from "react-router-dom"
 import { useAuth } from "@/hooks/useAuth"
 import { LoaderCircle } from "lucide-react"
 
 export function ProtectedRoute() {
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, sessionExpired } =
+    useAuth()
+  const location = useLocation()
 
   if (isLoading) {
     return (
@@ -14,7 +20,18 @@ export function ProtectedRoute() {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />
+    return (
+      <Navigate
+        to="/login"
+        replace
+        // After an expired session, sign-in returns to the same page
+        state={
+          sessionExpired
+            ? { from: location.pathname }
+            : undefined
+        }
+      />
+    )
   }
 
   return <Outlet />

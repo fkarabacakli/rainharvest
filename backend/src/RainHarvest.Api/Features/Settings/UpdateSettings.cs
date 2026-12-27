@@ -15,9 +15,6 @@ namespace RainHarvest.Api.Features.Settings;
 public sealed class UpdateSettings : IEndpoint
 {
     public sealed record Request(
-        double PhMin,
-        double PhMax,
-        double TurbidityMaxNtu,
         double LevelMinPct,
         double SoilDryPct,
         double SoilWetPct,
@@ -53,9 +50,6 @@ public sealed class UpdateSettings : IEndpoint
         var candidate = new DeviceSettings
         {
             DeviceId = deviceId,
-            PhMin = request.PhMin,
-            PhMax = request.PhMax,
-            TurbidityMaxNtu = request.TurbidityMaxNtu,
             LevelMinPct = request.LevelMinPct,
             SoilDryPct = request.SoilDryPct,
             SoilWetPct = request.SoilWetPct,

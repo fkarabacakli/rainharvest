@@ -45,14 +45,15 @@ public sealed partial class HandleDeviceState(
             return;
         }
 
+        var lid = state.Lid is { } l && LidStates.All.Contains(l) ? l : null;
         await tracker.MarkSeenAsync(deviceId, message.ReceivedAt, cancellationToken);
         await db.Devices.Where(d => d.Id == deviceId).ExecuteUpdateAsync(s => s
             .SetProperty(d => d.PumpOn, state.PumpOn)
-            .SetProperty(d => d.ValveOpen, state.ValveOpen)
             .SetProperty(d => d.Irrigating, state.Irrigating)
+            .SetProperty(d => d.Lid, lid)
             .SetProperty(d => d.StateReportedAt, message.ReceivedAt), cancellationToken);
         await events.PublishAsync(
-            new ActuatorStateChanged(deviceId, state.PumpOn, state.ValveOpen, state.Irrigating, message.ReceivedAt), cancellationToken);
+            new ActuatorStateChanged(deviceId, state.PumpOn, state.Irrigating, message.ReceivedAt, lid), cancellationToken);
 
         if (state.LastCommandId is { } rawId && Guid.TryParse(rawId, out var commandId) && ToStatus(state.LastCommandResult) is { } next)
         {
@@ -76,7 +77,12 @@ public sealed partial class HandleDeviceState(
         }
 
         command.Status = next;
-        command.StatusReason = next == CommandStatus.Rejected ? reason ?? RejectReasons.Invalid : null;
+        command.StatusReason = next switch
+        {
+            CommandStatus.Rejected => reason ?? RejectReasons.Invalid,
+            CommandStatus.Completed => reason, // set when it ended early, e.g. the tank ran low
+            _ => null,
+        };
         command.UpdatedAt = at;
         await db.SaveChangesAsync(cancellationToken);
         await events.PublishAsync(new CommandUpdated(CommandDto.From(command)), cancellationToken);

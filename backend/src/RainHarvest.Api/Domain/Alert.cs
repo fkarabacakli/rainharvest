@@ -2,19 +2,15 @@ namespace RainHarvest.Api.Domain;
 
 public enum AlertType
 {
-    /// <summary>pH or turbidity outside the device's settings; irrigation is held back.</summary>
-    WaterQualityBad,
-
     /// <summary>Tank below the minimum level; the pump will not run.</summary>
     TankLow,
 
     /// <summary>The device went offline (Last Will or a clean "offline").</summary>
     DeviceOffline,
 
-    /// <summary>Flow persists while the pump is off and the shutoff valve is closed.</summary>
+    // No longer raised: their sensors are gone. Kept so past alerts can still be read.
+    WaterQualityBad,
     UnexpectedFlow,
-
-    /// <summary>The pump is on and the valve is open, but the flow sensor reports no flow.</summary>
     PumpNoFlow,
 }
 

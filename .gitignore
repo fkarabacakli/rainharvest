@@ -6,3 +6,6 @@
 # Production: MQTT certificates and database dumps (see DEPLOY.md)
 docker/mosquitto/certs/
 backups/
+
+# ESP32 Wi-Fi and MQTT credentials
+firmware/esp32/rainharvest/secrets.h

@@ -34,6 +34,8 @@ import {
   validateSettingsNumbers,
 } from "@/features/settings/utils/settings.utils"
 
+import type { BoardStatus } from "@/types/device.types"
+
 import type {
   DeviceSettings,
 } from "@/types/settings.types"
@@ -42,13 +44,84 @@ interface AutomaticIrrigationProps {
   settings: DeviceSettings | undefined
   isAdmin: boolean
   isLoading: boolean
+  board: BoardStatus | null
 }
 
 export default function AutomaticIrrigation({
   settings,
   isAdmin,
   isLoading,
+  board,
 }: AutomaticIrrigationProps) {
+  // Such a board decides for itself; the server sends it no automatic commands
+  if (board && board.auto !== null) {
+    return <BoardAutomation board={board} />
+  }
+
+  return (
+    <ServerAutomation
+      settings={settings}
+      isAdmin={isAdmin}
+      isLoading={isLoading}
+    />
+  )
+}
+
+function BoardAutomation({ board }: { board: BoardStatus }) {
+  return (
+    <Card>
+      <CardContent className="space-y-5 p-5">
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex size-11 items-center justify-center rounded-xl bg-teal-50">
+              <Settings2 className="size-5 text-teal-600" />
+            </div>
+
+            <div>
+              <h2 className="font-semibold text-slate-900">
+                Automatic Irrigation
+              </h2>
+
+              <p className="text-xs text-slate-500">
+                Managed by the board itself
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`text-sm font-medium ${
+              board.auto
+                ? "text-emerald-600"
+                : "text-slate-500"
+            }`}
+          >
+            {board.auto ? "Enabled" : "Disabled"}
+          </span>
+        </div>
+
+        <div className="rounded-lg bg-slate-50 p-4 text-sm leading-relaxed text-slate-600">
+          This board runs its own automatic irrigation, so the
+          server does not start watering on its own. Switch it on
+          or off on the board. Manual irrigation works from here.
+        </div>
+
+        {board.pumpReason && (
+          <p className="text-xs text-slate-500">
+            Board status: {board.pumpReason}
+          </p>
+        )}
+
+      </CardContent>
+    </Card>
+  )
+}
+
+function ServerAutomation({
+  settings,
+  isAdmin,
+  isLoading,
+}: Omit<AutomaticIrrigationProps, "board">) {
   const updateSettings = useUpdateDeviceSettings()
 
   const [pendingValue, setPendingValue] =

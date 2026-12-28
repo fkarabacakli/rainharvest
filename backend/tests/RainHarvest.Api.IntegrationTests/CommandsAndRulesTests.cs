@@ -222,6 +222,33 @@ public sealed class CommandsAndRulesTests(ApiFixture fixture) : IAsyncLifetime
         await EventuallyAsync(async () => await LidAsync() is null ? "ok" : null);
     }
 
+    [Fact]
+    public async Task Lid_position_survives_a_device_restart()
+    {
+        await BringOnlineAsync();
+
+        // Nothing known yet, or stopped halfway: stays unknown.
+        await ReportAsync(LidStates.Unknown, LidStates.Unknown);
+        await ReportAsync(LidStates.Moving, LidStates.Moving);
+        await ReportAsync(LidStates.Unknown, LidStates.Unknown);
+
+        await ReportAsync(LidStates.Open, LidStates.Open);
+        await ReportAsync(LidStates.Unknown, LidStates.Open);
+        await ReportAsync(LidStates.Closed, LidStates.Closed);
+        await ReportAsync(LidStates.Unknown, LidStates.Closed);
+
+        async Task ReportAsync(string reported, string expected)
+        {
+            var before = (await ActuatorsAsync()).ReportedAt;
+            await _device.PublishStateAsync(_id, new StatePayload(false, false, Lid: reported));
+            await EventuallyAsync(async () => (await ActuatorsAsync()).ReportedAt != before ? "ok" : null);
+            Assert.Equal(expected, await LidAsync());
+        }
+    }
+
+    private async Task<ActuatorStateDto> ActuatorsAsync() =>
+        (await _admin.GetFromJsonAsync<GetDevice.Response>($"/api/v1/devices/{_id}", Json))!.Device.Actuators;
+
     private async Task<string?> LidAsync() =>
         (await _admin.GetFromJsonAsync<GetDevice.Response>($"/api/v1/devices/{_id}", Json))!.Device.Actuators.Lid;
 

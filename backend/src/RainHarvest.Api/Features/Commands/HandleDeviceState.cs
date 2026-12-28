@@ -46,6 +46,13 @@ public sealed partial class HandleDeviceState(
         }
 
         var lid = state.Lid is { } l && LidStates.All.Contains(l) ? l : null;
+        if (lid == LidStates.Unknown)
+        {
+            // A restarted device forgets its last lid command; the position it left behind still stands.
+            var known = await db.Devices.Where(d => d.Id == deviceId).Select(d => d.Lid).SingleOrDefaultAsync(cancellationToken);
+            lid = known is LidStates.Open or LidStates.Closed ? known : lid;
+        }
+
         await tracker.MarkSeenAsync(deviceId, message.ReceivedAt, cancellationToken);
         await db.Devices.Where(d => d.Id == deviceId).ExecuteUpdateAsync(s => s
             .SetProperty(d => d.PumpOn, state.PumpOn)

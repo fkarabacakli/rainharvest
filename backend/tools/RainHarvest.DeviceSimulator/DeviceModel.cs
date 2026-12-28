@@ -9,7 +9,11 @@ namespace RainHarvest.DeviceSimulator;
 public sealed class DeviceModel(Random random, Scenario scenario)
 {
     private const double TankLiters = 200;
-    private const double PumpLitersPerMin = 4;
+
+    // Ten times a small real pump, so a 15 s watering shows on the panel (tank -5 %, soil +7.5 %).
+    private const double PumpLitersPerMin = 40;
+    private const double SoilPctPerPumpMin = 30;
+
     private const double RainMinutesPerHour = 8;
 
     // Firmware defaults: streetlight on below, off above.
@@ -43,7 +47,7 @@ public sealed class DeviceModel(Random random, Scenario scenario)
 
         // Watering moves water from the tank into the planter.
         _levelPct -= PumpLitersPerMin * pumpMinutes / TankLiters * 100;
-        _soilPct += 3.0 * pumpMinutes;
+        _soilPct += SoilPctPerPumpMin * pumpMinutes;
 
         _levelPct = Math.Clamp(_levelPct, 0, 100);
         _soilPct = Math.Clamp(_soilPct, 5, 95);

@@ -143,4 +143,19 @@ public sealed class DeviceControllerTests
             }
         }
     }
+
+    [Fact]
+    public void A_short_watering_is_visible_in_the_readings()
+    {
+        var model = new DeviceModel(new Random(1), Scenario.All["drought"]);
+        var board = new DeviceController();
+        var before = model.Sample(TimeSpan.Zero, DateTimeOffset.UnixEpoch, board);
+
+        model.Advance(TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15), pumpSeconds: 15);
+        var after = model.Sample(TimeSpan.FromSeconds(15), DateTimeOffset.UnixEpoch, board);
+
+        // Tank -5 %, soil +7.5 %, give or take sensor noise and rounding.
+        Assert.InRange(before.LevelPct!.Value - after.LevelPct!.Value, 3, 7);
+        Assert.InRange(after.SoilPct!.Value - before.SoilPct!.Value, 5, 10);
+    }
 }

@@ -14,7 +14,9 @@ public sealed class DeviceModel(Random random, Scenario scenario)
     private const double PumpLitersPerMin = 40;
     private const double SoilPctPerPumpMin = 30;
 
+    // Rain is raised to match the pump: one shower adds about 40 % to the tank.
     private const double RainMinutesPerHour = 8;
+    private const double RainLevelPctPerMin = 5;
 
     // Firmware defaults: streetlight on below, off above.
     private const double LampOnPct = 20;
@@ -36,7 +38,7 @@ public sealed class DeviceModel(Random random, Scenario scenario)
 
         if (raining)
         {
-            _levelPct += 0.5 * minutes;
+            _levelPct += RainLevelPctPerMin * minutes;
             _soilPct += 1.2 * minutes;
         }
         else

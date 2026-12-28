@@ -143,4 +143,37 @@ public sealed class DeviceControllerTests
             }
         }
     }
+
+    [Fact]
+    public void A_short_watering_is_visible_in_the_readings()
+    {
+        var model = new DeviceModel(new Random(1), Scenario.All["drought"]);
+        var board = new DeviceController();
+        var before = model.Sample(TimeSpan.Zero, DateTimeOffset.UnixEpoch, board);
+
+        model.Advance(TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15), pumpSeconds: 15);
+        var after = model.Sample(TimeSpan.FromSeconds(15), DateTimeOffset.UnixEpoch, board);
+
+        // Tank -5 %, soil +7.5 %, give or take sensor noise and rounding.
+        Assert.InRange(before.LevelPct!.Value - after.LevelPct!.Value, 3, 7);
+        Assert.InRange(after.SoilPct!.Value - before.SoilPct!.Value, 5, 10);
+    }
+
+    [Fact]
+    public void An_hour_with_a_shower_refills_the_tank()
+    {
+        var model = new DeviceModel(new Random(1), Scenario.All["normal"]);
+        var board = new DeviceController();
+        var before = model.Sample(TimeSpan.Zero, DateTimeOffset.UnixEpoch, board);
+
+        for (var minute = 1; minute <= 60; minute++)
+        {
+            model.Advance(TimeSpan.FromMinutes(minute), TimeSpan.FromMinutes(1), pumpSeconds: 0);
+        }
+
+        var after = model.Sample(TimeSpan.FromHours(1), DateTimeOffset.UnixEpoch, board);
+
+        // About +40 %, or full: the tank starts at 40-70 %.
+        Assert.True(after.LevelPct >= Math.Min(before.LevelPct!.Value + 35, 98), $"{before.LevelPct} -> {after.LevelPct}");
+    }
 }
